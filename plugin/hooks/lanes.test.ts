@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { bell, callEnd, callStart, derive, elicitation, elicitationDone, empty, MAIN, permissionAsked, permissionDenied, personPrompted, ring, step, stop, turnEnd, turnStart } from './lanes'
+import { bell, callEnd, callStart, derive, elicitation, elicitationDone, empty, MAIN, permissionAsked, permissionDenied, personPrompted, record, ring, step, stop, turnEnd, turnStart } from './lanes'
 
 test('a main turn is working, and ends unsure without a Stop', () => {
   const l = empty()
@@ -230,4 +230,22 @@ test('bells ring on transitions into awaiting and blocked only', () => {
   expect(bell('working', 'unsure')).toBeUndefined()
   expect(bell('working', 'background')).toBeUndefined()
   expect(bell('background', 'working')).toBeUndefined()
+})
+
+test('record carries the spec fields and only visible blockers', () => {
+  const l = empty()
+  turnStart(l, MAIN, 't1')
+  step(l, MAIN, 5)
+  callStart(l, 'u1', MAIN, 'AskUserQuestion', {}, 10)
+  const r = record(l, {
+    session: 's1', cwd: '/w', branch: 'main',
+    tmux: { socket: '/tmp/tmux-501/default', pane: '%3' },
+    since: 1, seq: 7, cacheTtl: 300000,
+  }, 20)
+  expect(r).toMatchObject({
+    session: 's1', state: 'working', since: 1, seq: 7, lastRequest: 5, cacheTtl: 300000,
+    main: true, tmux: { socket: '/tmp/tmux-501/default', pane: '%3' }, blocked: {},
+  })
+  expect(r.fg.u1).toMatchObject({ tool: 'AskUserQuestion' })
+  expect('calls' in r).toBe(false)
 })

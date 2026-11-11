@@ -160,3 +160,20 @@ export function bell(prev: State | undefined, next: State): 'normal' | 'critical
   if (next === 'awaiting') return 'normal'
   return undefined
 }
+
+export type Meta = {
+  session: string; cwd: string; branch: string
+  tmux: { socket: string; pane: string } | null
+  since: number; seq: number; cacheTtl: number
+}
+
+// What comb holds for the session: the spec's record. `calls`, `turns` and `stopped` stay inside.
+export function record(l: Lanes, m: Meta, now: number) {
+  const visible = Object.fromEntries(
+    Object.entries(l.blocked).filter(([, c]) => c.visibleAt <= now).map(([id, c]) => [id, { reason: c.reason, at: c.visibleAt }]))
+  return {
+    ...m, title: l.title, state: derive(l, now), lastRequest: l.lastRequest,
+    main: l.main, fg: l.fg, agents: l.agents, background: l.background,
+    backgroundUncertain: l.uncertain, crons: l.crons, blocked: visible,
+  }
+}

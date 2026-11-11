@@ -1,12 +1,15 @@
 import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 
+import { tmuxConf } from './register'
+
 // The engine side, stood in for: a tmux pane, a clock, comb, the toast queue, and a tool that
 // answers when the test says (`hold`).
 function stubEngine(on: On) {
   const runs: string[][] = []
   const timeouts: [string, number | undefined][] = []
   const files: Record<string, string> = {}
+  const writes: string[] = []
   const clock = mock.clock(on, { now: 1000 })
   mock.env(on, { TMUX_PANE: '%3', TMUX: '/tmp/tmux-501/default,99,0', HOME: '/h' })
   let held: Promise<void> | undefined
@@ -29,7 +32,8 @@ function stubEngine(on: On) {
   on('classic.ElicitationResult', () => ({}))
   on('tool.register', () => ({ value: { tool: 'mcp__pulse__ring' } }))
   on('tool.call', async () => { await held; return { result: {} } })
-  on('fs.write', ($, e) => { files[e.path] = e.text; return { value: undefined } })
+  on('fs.write', ($, e) => { files[e.path] = e.text; writes.push(e.path); return { value: undefined } })
+  on('fs.read', ($, e) => e.path in files ? { value: files[e.path]! } : { deny: 'missing' })
   on('process.run', async ($, e) => {
     runs.push([...e.argv])
     timeouts.push([e.argv[0]!, e.init?.timeoutMs])
@@ -42,7 +46,7 @@ function stubEngine(on: On) {
   const hold = () => { let release!: () => void; held = new Promise(r => { release = r }); return release }
   // Hooks publish without waiting; a look first lets the queue run.
   const look = async () => { await clock.settle(); return last() }
-  return Object.assign(s, { runs, timeouts, files, puts, last, look, clock, hold })
+  return Object.assign(s, { runs, timeouts, files, writes, puts, last, look, clock, hold })
 }
 
 const turn = (turnId: string) => ({ text: 'go', turnId })
@@ -316,3 +320,29 @@ const emptyLanes = {
   main: false, turns: {}, stopped: false, calls: {}, fg: {}, agents: {},
   background: [], crons: [], uncertain: false, blocked: {}, lastRequest: 0, title: '',
 }
+
+const CONF = '/h/.local/state/pulse/pulse.tmux'
+
+// The test's own $ has no plugin root; the mod's does, so read it back from what was written.
+const rootIn = (conf: string | undefined) => conf?.match(/'#\((\S+)\/bin\/pulse tab /)?.[1]
+
+test('session.start writes pulse.tmux with the binary path', async ($, on) => {
+  const s = stubEngine(on)
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await s.clock.settle()
+  const root = rootIn(s.files[CONF])
+  expect(root).toMatch(/\/plugin$/)
+  expect(s.files[CONF]).toBe(tmuxConf(root!))
+  expect(s.files[CONF]).toContain(`bind-key C-p display-popup -E -w 90% -h 70% '${root}/bin/pulse tui'`)
+  expect(s.files[CONF]).toContain('set -g status-interval 1')
+})
+
+test('session.start leaves an unchanged pulse.tmux alone', async ($, on) => {
+  const s = stubEngine(on)
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await s.clock.settle()
+  expect(s.writes.filter(p => p === CONF).length).toBe(1)
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true }) // a reload
+  await s.clock.settle()
+  expect(s.writes.filter(p => p === CONF).length).toBe(1)
+})

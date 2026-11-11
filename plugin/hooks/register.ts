@@ -71,6 +71,30 @@ async function setToast($: EngineInterface, reason: string | undefined) {
     : ['--title', 'Claude needs you', '--message', reason.slice(0, 300), '--sound', 'Glass', '--ignore-dnd'])
 }
 
+// The tmux side: the tab badge segment and the popup key, with this plugin's binary path baked in
+// (the tmux server cannot see the plugin's environment).
+export function tmuxConf(root: string) {
+  const bin = `${root}/bin/pulse`
+  return [
+    '# Written by the pulse mod at each session start. Source it from your tmux config:',
+    '#   source-file -q ~/.local/state/pulse/pulse.tmux',
+    '# then add #{E:@pulse_tab} to window-status-format and window-status-current-format.',
+    `set -g @pulse_tab '#(${bin} tab #{socket_path} #{P:#{pane_id} })'`,
+    'set -g status-interval 1',
+    `bind-key C-p display-popup -E -w 90% -h 70% '${bin} tui'`,
+    '',
+  ].join('\n')
+}
+
+async function writeTmuxConf($: EngineInterface) {
+  const home = await $.env.get('HOME')
+  if (!home) return
+  const path = `${home}/.local/state/pulse/pulse.tmux`
+  const text = tmuxConf($.plugin.root)
+  if (await $.fs.read(path).catch(() => undefined) === text) return
+  await $.fs.write(path, text)
+}
+
 // One publish at a time; snapshots asked for meanwhile coalesce into one more run.
 let running: Promise<void> | undefined
 let again = false
@@ -149,6 +173,7 @@ export const register: Register = on => {
     heartbeat?.cancel()
     heartbeat = $.clock.every(HEARTBEAT, () => void publish($))
     void publish($)
+    void writeTmuxConf($).catch(err => $.ui.log(`pulse: pulse.tmux not written: ${err}`, { to: 'debug' }))
     return r
   }).catch(($, e, next) => next(e))
 

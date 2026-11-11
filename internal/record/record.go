@@ -1,0 +1,97 @@
+// Package record is the session record the pulse mod publishes to comb (plugin/hooks/lanes.ts record()).
+package record
+
+import (
+	"encoding/json"
+	"sort"
+	"strings"
+)
+
+type Fg struct {
+	Tool      string `json:"tool"`
+	Command   string `json:"command"`
+	StartedAt int64  `json:"startedAt"`
+}
+
+type Agent struct {
+	Type        string `json:"type"`
+	Description string `json:"description"`
+	StartedAt   int64  `json:"startedAt"`
+}
+
+type Bg struct {
+	ID          string `json:"id"`
+	Type        string `json:"type"`
+	Status      string `json:"status"`
+	Description string `json:"description"`
+	Command     string `json:"command"`
+	AgentType   string `json:"agent_type"`
+	FirstSeen   int64  `json:"firstSeen"`
+}
+
+type Cron struct {
+	ID        string `json:"id"`
+	Schedule  string `json:"schedule"`
+	Recurring bool   `json:"recurring"`
+	Prompt    string `json:"prompt"`
+}
+
+type Cause struct {
+	Reason string `json:"reason"`
+	At     int64  `json:"at"`
+}
+
+type Tmux struct {
+	Socket string `json:"socket"`
+	Pane   string `json:"pane"`
+}
+
+// Times are epoch ms.
+type Record struct {
+	Session             string           `json:"session"`
+	Title               string           `json:"title"`
+	Cwd                 string           `json:"cwd"`
+	Branch              string           `json:"branch"`
+	Tmux                *Tmux            `json:"tmux"`
+	State               string           `json:"state"`
+	Since               int64            `json:"since"`
+	LastRequest         int64            `json:"lastRequest"`
+	CacheTTL            int64            `json:"cacheTtl"`
+	Seq                 int64            `json:"seq"`
+	Main                bool             `json:"main"`
+	Fg                  map[string]Fg    `json:"fg"`
+	Agents              map[string]Agent `json:"agents"`
+	Background          []Bg             `json:"background"`
+	BackgroundUncertain bool             `json:"backgroundUncertain"`
+	Crons               []Cron           `json:"crons"`
+	Blocked             map[string]Cause `json:"blocked"`
+}
+
+// Decode turns the SDK's value of pulse.sessions (nil when there are none) into the records
+// of one tmux server, sorted by session id. Records from other servers or outside tmux are dropped.
+func Decode(v any, socket string) ([]Record, error) {
+	if v == nil {
+		return nil, nil
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var all map[string]Record
+	if err := json.Unmarshal(b, &all); err != nil {
+		return nil, err
+	}
+	var out []Record
+	for _, r := range all {
+		if r.Tmux != nil && r.Tmux.Socket == socket {
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Session < out[j].Session })
+	return out, nil
+}
+
+// Socket is the server socket path from a $TMUX value ("<socket>,<pid>,<session>").
+func Socket(tmuxEnv string) string {
+	return strings.SplitN(tmuxEnv, ",", 2)[0]
+}

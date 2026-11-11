@@ -2,11 +2,28 @@
 
 Live state of every Claude Code session in tmux. Each session's mod publishes a record to comb
 (`pulse.sessions.<session id>`, renewed every 5 s with a 15 s TTL, so a dead session disappears on
-its own). The `pulse` binary (Plan 2) draws tab roll-ups and a TUI from those records.
+its own). The `pulse` binary draws tab badges and a popup tree from those records.
 
 States: blocked (`!`, critical bell + toast) · working · unsure (a turn ended without a Stop) ·
 background · sleeping (only wakeups/crons pending) · awaiting (nothing pending: normal bell).
 
 The model can escalate with the `mcp__pulse__ring` tool; it clears on your next prompt.
 
-Check it: `comb get pulse.sessions`.
+Check it: `comb get --global pulse.sessions`.
+
+## The pulse binary
+
+Build: `mise run build` (writes `plugin/bin/pulse`; needs comb's `libbeachcomber`, found beside
+`comb` or in Homebrew's lib).
+
+tmux setup, once:
+
+    source-file -q ~/.local/state/pulse/pulse.tmux   # in your tmux config; the mod writes it
+
+and put `#{E:@pulse_tab}` in `window-status-format` and `window-status-current-format`. The file
+sets `status-interval 1` (spinners) and binds `prefix C-p` to the popup.
+
+- Tab: one session's lanes (`⠋ ◐ ⣾2`, `! ◐`, `◆ 4m`, `☾12m`), or with several sessions in a
+  window, counts per state, most urgent first (`!1 ◆2 ⠋`).
+- Popup (`pulse tui`): every session grouped by tmux session and window, with its lanes, timers and
+  prompt-cache age. `enter` jumps to the pane.

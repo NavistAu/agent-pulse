@@ -1,0 +1,36 @@
+export type Call = { tool: string; input: unknown; agent: string; turn: string; startedAt: number }
+export type Fg = { tool: string; command?: string; startedAt: number; turn: string }
+export type AgentRun = { type: string; description: string; startedAt: number; turn: string }
+export type BgTask = {
+  id: string; type: string; status: string; description: string
+  command?: string; agent_type?: string; name?: string; server?: string; tool?: string
+  firstSeen: number
+}
+export type Cron = { id: string; schedule: string; recurring: boolean; prompt: string }
+export type Cause = { reason: string; agent: string; turn: string; visibleAt: number }
+
+export type Lanes = {
+  main: boolean
+  turns: Record<string, string> // agent (MAIN or an agentId) → its current turn id
+  stopped: boolean // a Stop arrived during the current main turn
+  calls: Record<string, Call> // every in-flight tool call, main and subagent, for permission matching
+  fg: Record<string, Fg> // main's foreground tool calls (not Agent)
+  agents: Record<string, AgentRun> // main's foreground Agent calls
+  background: BgTask[]
+  crons: Cron[]
+  uncertain: boolean // the last main turn ended with no Stop: background and crons may be stale
+  blocked: Record<string, Cause>
+  lastRequest: number // last main model request, epoch ms
+  title: string
+}
+
+export type State = 'blocked' | 'working' | 'unsure' | 'background' | 'sleeping' | 'awaiting'
+
+declare module 'claude-code' {
+  interface PluginState {
+    pulse: {
+      lanes: Lanes // the session's lanes, kept across mod reloads (hooks/lanes.ts)
+      published: { state: State; since: number; seq: number } // the last state published, so a reload neither re-rings nor resets `since`
+    }
+  }
+}

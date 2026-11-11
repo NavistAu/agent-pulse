@@ -1,0 +1,84 @@
+// The session's lanes and the state they derive. Pure: no `$`, so every rule here is tested
+// directly; register.ts feeds it events and publishes what it derives.
+import type { AgentRun, BgTask, Call, Cause, Cron, Fg, Lanes, State } from '../types'
+
+export type { AgentRun, BgTask, Call, Cause, Cron, Fg, Lanes, State }
+
+export const MAIN = 'main' // the main agent's key wherever an agent is named
+export const PERSON = 'person' // owner of a cause only the person clears (pulse_ring)
+export const DEBOUNCE = 1000 // a blocker shows only after this long: another hook may answer it first
+
+export const empty = (): Lanes => ({
+  main: false, turns: {}, stopped: false, calls: {}, fg: {}, agents: {},
+  background: [], crons: [], uncertain: false, blocked: {}, lastRequest: 0, title: '',
+})
+
+export function turnStart(l: Lanes, agent: string, turn: string) {
+  l.turns[agent] = turn
+  if (agent !== MAIN) return
+  l.main = true
+  l.stopped = false
+}
+
+export function step(l: Lanes, agent: string, now: number) {
+  if (agent !== MAIN) return
+  l.main = true
+  l.lastRequest = Math.max(l.lastRequest, now)
+}
+
+// The agent's turn ended: nothing it began in that turn can still be running or waiting.
+export function turnEnd(l: Lanes, agent: string, turn: string) {
+  const ownedHere = (x: { agent?: string; turn: string }) => (x.agent ?? MAIN) === agent && x.turn === turn
+  for (const [id, c] of Object.entries(l.blocked)) if (ownedHere(c)) delete l.blocked[id]
+  for (const [id, c] of Object.entries(l.calls)) if (ownedHere(c)) delete l.calls[id]
+  if (agent !== MAIN) return
+  for (const [id, f] of Object.entries(l.fg)) if (f.turn === turn) delete l.fg[id]
+  for (const [id, a] of Object.entries(l.agents)) if (a.turn === turn) delete l.agents[id]
+  l.main = false
+  if (!l.stopped) l.uncertain = true
+}
+
+const field = (input: unknown, key: string): unknown =>
+  input && typeof input === 'object' ? (input as Record<string, unknown>)[key] : undefined
+
+export function callStart(l: Lanes, id: string, agent: string, tool: string, input: unknown, now: number) {
+  const turn = l.turns[agent] ?? ''
+  l.calls[id] = { tool, input, agent, turn, startedAt: now }
+  if (agent !== MAIN) return
+  if (tool === 'Agent') {
+    if (field(input, 'run_in_background') === true) return // it shows up in Stop.background_tasks
+    l.agents[id] = {
+      type: String(field(input, 'subagent_type') ?? 'general-purpose'),
+      description: String(field(input, 'description') ?? ''),
+      startedAt: now, turn,
+    }
+    return
+  }
+  const command = field(input, 'command')
+  l.fg[id] = { tool, ...(typeof command === 'string' ? { command } : {}), startedAt: now, turn }
+  if (tool === 'AskUserQuestion') l.blocked[id] = { reason: 'question', agent, turn, visibleAt: now + DEBOUNCE }
+  if (tool === 'ExitPlanMode') l.blocked[id] = { reason: 'plan', agent, turn, visibleAt: now + DEBOUNCE }
+}
+
+// The call settled (answered, denied or thrown). `result` is the tool's own result, if any.
+export function callEnd(l: Lanes, id: string, result: unknown, now: number) {
+  const fg = l.fg[id]
+  delete l.calls[id]
+  delete l.fg[id]
+  delete l.agents[id]
+  delete l.blocked[id]
+  const bg = field(result, 'backgroundTaskId')
+  if (typeof bg === 'string' && !l.background.some(b => b.id === bg)) {
+    const command = fg?.command ?? ''
+    l.background.push({ id: bg, type: 'shell', status: 'running', description: command, command, firstSeen: now })
+  }
+}
+
+export function derive(l: Lanes, now: number): State {
+  if (Object.values(l.blocked).some(c => c.visibleAt <= now)) return 'blocked'
+  if (l.main || Object.keys(l.fg).length || Object.keys(l.agents).length) return 'working'
+  if (l.uncertain) return 'unsure'
+  if (l.background.length) return 'background'
+  if (l.crons.length) return 'sleeping'
+  return 'awaiting'
+}

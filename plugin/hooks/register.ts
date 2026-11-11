@@ -1,3 +1,246 @@
-import type { Register } from 'claude-code'
+// Wiring: engine events into the lanes, the lanes into one serial publish queue that writes the
+// session's record to comb and rings the bells. Every rule about state lives in lanes.ts.
+import type { EngineInterface, ProcessRunInit, Register, Timer } from 'claude-code'
 
-export const register: Register = () => {}
+import {
+  bell, callEnd, callStart, DEBOUNCE, derive, elicitation, elicitationDone, empty, MAIN, permissionAsked,
+  permissionDenied, personPrompted, record, ring, step, stop, turnEnd, turnStart,
+  type Lanes, type State,
+} from './lanes'
+
+const LANES = { plugin: 'pulse', key: 'lanes' } as const
+const PUBLISHED = { plugin: 'pulse', key: 'published' } as const
+const HEARTBEAT = 5000
+const TTL = '15s' // comb drops a session that stops renewing within ~2× this
+const CACHE_TTL = 5 * 60_000 // shortcut: assumes the 5-minute prompt cache; read the session's real TTL once the engine exposes it
+
+// Module state: reset by a reload, restored from $.state by the first hook to run (`ready`).
+let L: Lanes = empty()
+let published: { state: State; since: number; seq: number; toast?: string } | undefined
+let ready: Promise<void> | undefined
+const ended = new Set<string>() // sessions whose node session.end removed: never published again
+let counter = 0
+let tty: string | undefined
+let branch: string | undefined
+let heartbeat: Timer | undefined
+
+const key = (session: string) => `pulse.sessions.${session}`
+const ok = (r?: { exitCode: number }) => r?.exitCode === 0
+// Every command pulse runs is short; one that cannot start or hangs is no result, not a throw.
+const run = ($: EngineInterface, argv: string[], init?: ProcessRunInit) =>
+  $.process.run(argv, { timeoutMs: 3000, ...init }).catch(() => undefined)
+
+async function load($: EngineInterface) {
+  L = (await $.state.get(LANES)).value ?? empty()
+  published = (await $.state.get(PUBLISHED)).value ?? undefined
+  // A blocker saved still inside its debounce lost its timer with the reload.
+  const now = await $.clock.now()
+  for (const c of Object.values(L.blocked)) if (c.visibleAt > now) $.clock.after(c.visibleAt - now + 50, () => void publish($))
+}
+const loadOnce = ($: EngineInterface) => (ready ??= load($).catch(() => {}))
+
+async function paneInfo($: EngineInterface) {
+  const pane = await $.env.get('TMUX_PANE')
+  const tmux = await $.env.get('TMUX')
+  return pane && tmux ? { pane, socket: tmux.split(',')[0]! } : null
+}
+
+async function ringBell($: EngineInterface) {
+  const t = await paneInfo($)
+  if (!t) return
+  if (tty === undefined) {
+    const r = await run($, ['tmux', '-S', t.socket, 'display-message', '-p', '-t', t.pane, '#{pane_tty}'])
+    tty = ok(r) ? r!.stdout.trim() : ''
+  }
+  if (tty) await $.fs.write(tty, '\x07')
+}
+
+// A request file in the claude-toast queue (a LaunchAgent hands it to alerter), as sidecar does.
+async function toast($: EngineInterface, pane: string, args: string[]) {
+  const id = pane.replace('%', '')
+  await $.fs.write(`/tmp/pulse-toast/pulse-${id}-${await $.clock.now()}-${counter++}.req`,
+    ['', ...args, '--group', `pulse-${id}`].join('\n') + '\n')
+}
+
+// Shows the reason, or with none removes the toast.
+async function setToast($: EngineInterface, reason: string | undefined) {
+  const t = await paneInfo($)
+  if (!t) return
+  await toast($, t.pane, reason === undefined
+    ? ['--remove']
+    : ['--title', 'Claude needs you', '--message', reason.slice(0, 300), '--sound', 'Glass', '--ignore-dnd'])
+}
+
+// One publish at a time; snapshots asked for meanwhile coalesce into one more run.
+let running: Promise<void> | undefined
+let again = false
+
+function publish($: EngineInterface): Promise<void> {
+  if (running) { again = true; return running }
+  running = (async () => {
+    do {
+      again = false
+      await publishOnce($).catch(() => {}) // shortcut: a failed put waits for the next heartbeat
+    } while (again)
+    running = undefined
+  })()
+  return running
+}
+
+async function publishOnce($: EngineInterface) {
+  await loadOnce($)
+  const session = await $.session.id()
+  if (ended.has(session)) return // a heartbeat or a late publish after session.end: the id is still the old one
+  const now = await $.clock.now()
+  const state = derive(L, now)
+  const prev = published?.state
+  const toasted = published?.toast
+  const since = prev === state ? published!.since : now
+  const cwd = await $.session.cwd()
+  if (branch === undefined) {
+    const r = await run($, ['git', 'rev-parse', '--abbrev-ref', 'HEAD'], { cwd })
+    branch = ok(r) ? r!.stdout.trim() : ''
+  }
+  const seq = (published?.seq ?? 0) + 1
+  const rec = record(L, { session, cwd, branch, tmux: await paneInfo($), since, seq, cacheTtl: CACHE_TTL }, now)
+  const reason = state === 'blocked' ? Object.values(rec.blocked)[0]?.reason : undefined
+  published = { state, since, seq, ...(reason === undefined ? {} : { toast: reason }) }
+  await $.state.set(LANES, L)
+  await $.state.set(PUBLISHED, published)
+  const put = await run($, ['comb', 'put', '--global', key(session), JSON.stringify(rec), '--ttl', TTL])
+  // A failed put (exit 2: daemon unreachable, or it refused the data) still rings below; the next heartbeat retries.
+  if (!ok(put)) $.ui.log(`pulse: comb put failed: ${put?.stderr.trim() ?? 'did not run'}`, { to: 'debug' })
+  if (bell(prev, state)) await ringBell($).catch(() => {})
+  if (reason !== toasted) await setToast($, reason)
+}
+
+// Mutate the lanes, then publish without waiting (the queue keeps order); a new blocker also
+// republishes once its debounce has passed.
+async function change($: EngineInterface, fn: (now: number) => void) {
+  await loadOnce($)
+  const now = await $.clock.now()
+  const before = Object.keys(L.blocked).length
+  fn(now)
+  if (Object.keys(L.blocked).length > before) $.clock.after(DEBOUNCE + 50, () => void publish($))
+  void publish($)
+}
+
+const agentOf = (e: { agentId?: string }) => e.agentId ?? MAIN
+const classicAgent = (e: { agent_id?: string }) => e.agent_id ?? MAIN
+
+export const RING_TOOL = {
+  name: 'ring',
+  description:
+    'Get the person\'s attention urgently: marks this session blocked (red ! in tmux), rings the bell and posts a desktop ' +
+    'notification until their next prompt. Only for time-sensitive needs (a code that expires, a decision blocking work now).',
+  inputSchema: {
+    type: 'object',
+    properties: { reason: { type: 'string', description: 'What you need, in a few words.' } },
+    required: ['reason'],
+  },
+  isDeferred: false,
+}
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    const r = await next(e)
+    await loadOnce($)
+    await $.tool.register(RING_TOOL)
+    heartbeat?.cancel()
+    heartbeat = $.clock.every(HEARTBEAT, () => void publish($))
+    void publish($)
+    return r
+  }).catch(($, e, next) => next(e))
+
+  on('turn.start', async ($, e, next) => {
+    if (!e.agentId) branch = undefined // look the branch up again once per main turn
+    await change($, () => turnStart(L, agentOf(e), e.turnId))
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('turn.step', async function* ($, e, next) {
+    if (!e.agentId) step(L, MAIN, await $.clock.now()) // the heartbeat publishes it: no put per request
+    return yield* next(e)
+  }).catch(async function* ($, e, next) { return yield* next(e) })
+
+  on('turn.complete', async ($, e, next) => {
+    await change($, () => turnEnd(L, agentOf(e), e.turnId))
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('tool.call', { tool: /^mcp__pulse__ring$/ }, async ($, e) => {
+    await change($, now => ring(L, String((e as { reason?: unknown }).reason ?? 'urgent'), now))
+    return { result: 'rung: this session shows blocked until the person\'s next prompt' }
+  }).catch(() => ({ result: 'ring failed: the person was not alerted' }))
+
+  on('tool.call', async ($, e, next) => {
+    const id = e.tool_use_id ?? `call:${await $.clock.now()}:${counter++}`
+    const { tool, tool_use_id: _id, agentId: _a, consent: _c, ...input } = e as typeof e & { consent?: string }
+    await change($, now => callStart(L, id, agentOf(e), String(tool), input, now))
+    let result: unknown
+    try {
+      const r = await next(e)
+      result = 'result' in r ? r.result : undefined
+      return r
+    } finally {
+      await change($, now => callEnd(L, id, result, now))
+    }
+  }).catch(($, e, next) => next(e))
+
+  // A hook beneath may answer it (a decision or a block): then nobody is asked, so take the cause back.
+  on('classic.PermissionRequest', async ($, e, next) => {
+    let id: string | undefined
+    await change($, now => { id = permissionAsked(L, classicAgent(e), e.tool_name, e.tool_input, now) })
+    const r = await next(e)
+    if (id && (r.decision || r.block)) await change($, () => { delete L.blocked[id!] })
+    return r
+  }).catch(($, e, next) => next(e))
+
+  on('classic.PermissionDenied', async ($, e, next) => {
+    await change($, () => permissionDenied(L, e.tool_use_id))
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  // Its result type carries no accept/decline, only `block`; an auto-accept clears at ElicitationResult.
+  on('classic.Elicitation', async ($, e, next) => {
+    let id = ''
+    await change($, now => { id = elicitation(L, classicAgent(e), e.mcp_server_name, e.elicitation_id, now) })
+    const r = await next(e)
+    if (r.block) await change($, () => { delete L.blocked[id] })
+    return r
+  }).catch(($, e, next) => next(e))
+
+  on('classic.ElicitationResult', async ($, e, next) => {
+    await change($, () => elicitationDone(L, e.mcp_server_name, e.elicitation_id))
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('classic.Stop', async ($, e, next) => {
+    await change($, now => stop(L, e.background_tasks ?? [], e.session_crons ?? [], now))
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('prompt.submit', async ($, e, next) => {
+    if (e.origin.kind === 'composer' || e.origin.kind === 'bridge') {
+      await change($, () => {
+        personPrompted(L)
+        if (!L.title) L.title = e.text.trim().replace(/\s+/g, ' ').slice(0, 80)
+      })
+    }
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('session.end', async ($, e, next) => {
+    ended.add(e.sessionId)
+    // After /clear or a resume the process goes on under a new id; otherwise nothing is left to publish.
+    if (e.reason !== 'clear' && e.reason !== 'resume') { heartbeat?.cancel(); heartbeat = undefined }
+    await running
+    await run($, ['comb', 'put', '--global', key(e.sessionId), 'null']) // removes the node and everything under it
+    L = empty()
+    published = undefined
+    tty = undefined
+    await $.state.set(LANES, L)
+    await $.state.set(PUBLISHED, null)
+    return next(e)
+  }).catch(($, e, next) => next(e))
+}

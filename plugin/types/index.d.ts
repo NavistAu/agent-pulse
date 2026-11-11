@@ -30,7 +30,7 @@ declare module 'claude-code' {
   interface PluginState {
     pulse: {
       lanes: Lanes // the session's lanes, kept across mod reloads (hooks/lanes.ts)
-      published: { state: State; since: number; seq: number } // the last state published, so a reload neither re-rings nor resets `since`
+      published: { state: State; since: number; seq: number; toast?: string } | null // null after a /clear; the last state published (and reason toasted), so a reload neither re-rings nor resets `since`
     }
   }
 }

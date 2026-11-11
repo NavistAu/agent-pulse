@@ -27,11 +27,13 @@ export function step(l: Lanes, agent: string, now: number) {
 }
 
 // The agent's turn ended: nothing it began in that turn can still be running or waiting.
+// A subagent's turn start may go unheard (its calls then carry turn ''), so its end clears all it owns.
 export function turnEnd(l: Lanes, agent: string, turn: string) {
-  const ownedHere = (x: { agent?: string; turn: string }) => (x.agent ?? MAIN) === agent && x.turn === turn
+  const ownedHere = (x: { agent?: string; turn: string }) =>
+    (x.agent ?? MAIN) === agent && (agent !== MAIN || x.turn === turn)
   for (const [id, c] of Object.entries(l.blocked)) if (ownedHere(c)) delete l.blocked[id]
   for (const [id, c] of Object.entries(l.calls)) if (ownedHere(c)) delete l.calls[id]
-  if (agent !== MAIN) return
+  if (agent !== MAIN) { delete l.turns[agent]; return }
   for (const [id, f] of Object.entries(l.fg)) if (f.turn === turn) delete l.fg[id]
   for (const [id, a] of Object.entries(l.agents)) if (a.turn === turn) delete l.agents[id]
   l.main = false
@@ -41,9 +43,23 @@ export function turnEnd(l: Lanes, agent: string, turn: string) {
 const field = (input: unknown, key: string): unknown =>
   input && typeof input === 'object' ? (input as Record<string, unknown>)[key] : undefined
 
+// Key order must not matter when comparing a call's input with a permission request's.
+const canon = (v: unknown): string =>
+  JSON.stringify(v, (_k, x) =>
+    x && typeof x === 'object' && !Array.isArray(x)
+      ? Object.fromEntries(Object.entries(x as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : x) ?? ''
+
+// FNV-1a of the canonical input: a few bytes in the lanes (persisted every heartbeat) instead of whole Write payloads.
+const inputKey = (v: unknown): string => {
+  let h = 0x811c9dc5
+  for (const ch of canon(v)) h = Math.imul(h ^ ch.charCodeAt(0), 0x01000193)
+  return (h >>> 0).toString(16)
+}
+
 export function callStart(l: Lanes, id: string, agent: string, tool: string, input: unknown, now: number) {
   const turn = l.turns[agent] ?? ''
-  l.calls[id] = { tool, input, agent, turn, startedAt: now }
+  l.calls[id] = { tool, key: inputKey(input), agent, turn, startedAt: now }
   if (agent !== MAIN) return
   if (tool === 'Agent') {
     if (field(input, 'run_in_background') === true) return // it shows up in Stop.background_tasks
@@ -81,4 +97,66 @@ export function derive(l: Lanes, now: number): State {
   if (l.background.length) return 'background'
   if (l.crons.length) return 'sleeping'
   return 'awaiting'
+}
+
+type TaskIn = Omit<BgTask, 'firstSeen'>
+
+// The engine's own lists at a Stop replace ours wholesale, so they cannot drift.
+export function stop(l: Lanes, tasks: readonly TaskIn[], crons: readonly Cron[], now: number) {
+  const seen = new Map(l.background.map(b => [b.id, b.firstSeen]))
+  const gone = new Set(l.background.map(b => b.id))
+  for (const t of tasks) gone.delete(t.id)
+  l.background = tasks.map(t => ({ ...t, firstSeen: seen.get(t.id) ?? now }))
+  l.crons = crons.map(c => ({ id: c.id, schedule: c.schedule, recurring: c.recurring, prompt: c.prompt }))
+  l.uncertain = false
+  l.stopped = true
+  for (const [id, c] of Object.entries(l.blocked)) if (gone.has(c.agent)) delete l.blocked[id]
+}
+
+// Returns the id of the cause it added, if any, so a hook beneath that answers can take it back.
+export function permissionAsked(l: Lanes, agent: string, tool: string, input: unknown, now: number): string | undefined {
+  const same = Object.entries(l.calls)
+    .filter(([, c]) => c.agent === agent && c.tool === tool)
+    .sort(([, a], [, b]) => b.startedAt - a.startedAt)
+  const key = inputKey(input)
+  const exact = same.filter(([, c]) => c.key === key)
+  const free = ([id]: [string, unknown]) => !l.blocked[id]
+  // Exact matches all holding a cause already (a question's or plan's own PermissionRequest): nothing new.
+  if (exact.length && !exact.some(free)) return undefined
+  // shortcut: a hook that rewrote the input (trash-safe → trash) defeats the exact match; newest same-tool call is the best guess.
+  const id = (exact.find(free) ?? same.find(free))?.[0] ?? `perm:${agent}:${now}`
+  l.blocked[id] = { reason: `permission: ${tool}`, agent, turn: l.turns[agent] ?? '', visibleAt: now + DEBOUNCE }
+  return id
+}
+
+export function permissionDenied(l: Lanes, toolUseId: string) {
+  delete l.blocked[toolUseId]
+}
+
+const elicitKey = (server: string, id?: string) => `elicit:${server}:${id ?? ''}`
+
+// Returns its cause's id. Debounced like a permission: another hook may answer it first.
+export function elicitation(l: Lanes, agent: string, server: string, id: string | undefined, now: number): string {
+  const k = elicitKey(server, id)
+  l.blocked[k] = { reason: `input: ${server}`, agent, turn: l.turns[agent] ?? '', visibleAt: now + DEBOUNCE }
+  return k
+}
+
+export function elicitationDone(l: Lanes, server: string, id: string | undefined) {
+  delete l.blocked[elicitKey(server, id)]
+}
+
+export function ring(l: Lanes, reason: string, now: number) {
+  l.blocked.ring = { reason, agent: PERSON, turn: '', visibleAt: now }
+}
+
+export function personPrompted(l: Lanes) {
+  delete l.blocked.ring
+}
+
+export function bell(prev: State | undefined, next: State): 'normal' | 'critical' | undefined {
+  if (prev === undefined || prev === next) return undefined
+  if (next === 'blocked') return 'critical'
+  if (next === 'awaiting') return 'normal'
+  return undefined
 }

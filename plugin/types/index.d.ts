@@ -1,4 +1,4 @@
-export type Call = { tool: string; input: unknown; agent: string; turn: string; startedAt: number }
+export type Call = { tool: string; key: string; agent: string; turn: string; startedAt: number } // key: hash of the canonical input
 export type Fg = { tool: string; command?: string; startedAt: number; turn: string }
 export type AgentRun = { type: string; description: string; startedAt: number; turn: string }
 export type BgTask = {

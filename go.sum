@@ -1,2 +1,6 @@
+github.com/NavistAu/beachcomber/sdks/go v0.10.1 h1:D+luvCNhHd1wg7jTqCfnz4NV5Rg7EEpQv4+TPAUPpr4=
+github.com/NavistAu/beachcomber/sdks/go v0.10.1/go.mod h1:VY+N0M7rwOJgdL1vXtPiUBryThDuRa7tYJ+nuItEVSU=
+github.com/ebitengine/purego v0.9.1 h1:a/k2f2HQU3Pi399RPW1MOaZyhKJL9w/xFpKAg4q1s0A=
+github.com/ebitengine/purego v0.9.1/go.mod h1:iIjxzd6CiRiOG0UyXP+V1+jWqUXVjPKLAI0mRfJZTmQ=
 github.com/robfig/cron/v3 v3.0.1 h1:WdRxkvbJztn8LMz/QEvLN5sBU+xKpSqwwUO1Pjr4qDs=
 github.com/robfig/cron/v3 v3.0.1/go.mod h1:eQICP3HwyT7UooqI/z+Ov+PtYAWygg1TEWWzGIFLtro=

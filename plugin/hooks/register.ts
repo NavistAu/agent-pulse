@@ -81,7 +81,7 @@ export function tmuxConf(root: string) {
     '# then add #{E:@pulse_tab} to window-status-format and window-status-current-format.',
     `set -g @pulse_tab '#(${bin} tab #{socket_path} #{P:#{pane_id} })'`,
     'set -g status-interval 1',
-    `bind-key C-p display-popup -E -w 90% -h 70% '${bin} tui'`,
+    `bind-key C-p display-popup -E -w 90% -h 70% '${bin} tui --popup'`,
     '',
   ].join('\n')
 }

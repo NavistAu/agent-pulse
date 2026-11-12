@@ -42,7 +42,7 @@ func TestRowsGroupAndSort(t *testing.T) {
 	}
 }
 
-func TestRenderTableAndInspector(t *testing.T) {
+func TestRenderNarrowList(t *testing.T) {
 	seen := map[string]Seen{"s1": {Seq: 5, At: t0}, "s2": {Seq: 9, At: t0}, "s3": {Seq: 1, At: t0.Add(-20 * time.Second)}}
 	rows := fixture()
 	items := tree(rows, map[string]bool{}, map[string]int{"s:s1": 0}, t0)
@@ -52,11 +52,11 @@ func TestRenderTableAndInspector(t *testing.T) {
 			sel = i
 		}
 	}
-	out := ansi.Strip(Render(View{Items: items, Sel: sel, Seen: seen, Now: t0, W: 140, H: 40, Status: "comb live", AllRows: rows}))
+	out := ansi.Strip(Render(View{Items: items, Sel: sel, Seen: seen, Now: t0, W: 40, H: 30, Status: "comb live", Filter: "all sessions", AllRows: rows}))
 	for _, want := range []string{
-		"pulse", "comb live", "sessions 3",
-		"alpha", "1 edit", "main", "2 pulse test", "elsewhere",
-		"scratchpad", "asks: permission: Bash", "no heartbeat for 20s: hung or gone",
+		"pulse", "all sessions",
+		"alpha:1 edit", "main:2 pulse test", "elsewhere",
+		"scratchpad", "asks: permission: Bash", "no heartbeat for 20s",
 		"ping -c 30 127.0.0.1", "4m00",
 		"sleep 40",
 		"*/5 * * * *",
@@ -65,17 +65,17 @@ func TestRenderTableAndInspector(t *testing.T) {
 			t.Errorf("missing %q in\n%s", want, out)
 		}
 	}
-	if strings.Count(out, "▌") != 1 {
-		t.Errorf("one cursor expected:\n%s", out)
+	if strings.Count(out, "▌") != 2 {
+		t.Errorf("a two-line cursor expected:\n%s", out)
 	}
-	if n := strings.Count(out, "\n") + 1; n != 40 {
-		t.Errorf("%d lines, want 40", n)
+	if n := strings.Count(out, "\n") + 1; n != 30 {
+		t.Errorf("%d lines, want 30", n)
 	}
 }
 
 // The screen's shape holds still while sessions churn: same line count, same width, every frame.
 func TestDemoKeepsTheLayoutFixed(t *testing.T) {
-	for _, size := range [][2]int{{160, 40}, {90, 30}} {
+	for _, size := range [][2]int{{30, 40}, {24, 12}, {100, 40}} {
 		m := newModel("demo")
 		m.demo = NewSim(t0)
 		m.w, m.h = size[0], size[1]

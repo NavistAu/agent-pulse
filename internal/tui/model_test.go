@@ -29,7 +29,6 @@ func TestSelectionFollowsTheSessionAndGhostsLinger(t *testing.T) {
 	m := newModel("s")
 	m.now = t0
 	m.Update(snap("working", "awaiting", "blocked"))
-	key(m, tea.KeyDown) // window
 	key(m, tea.KeyDown) // a
 	key(m, tea.KeyDown) // b
 	if m.sel != "s:b" {
@@ -76,9 +75,37 @@ func TestNextNeedingYouGoesBlockedFirstThenOldestWaiting(t *testing.T) {
 func TestEnterJumps(t *testing.T) {
 	m := newModel("s")
 	m.Update(snap("awaiting"))
-	m.sel = "s:a"
+	m.sel, m.popup = "s:a", true
 	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if m.jump != "%a" || cmd == nil {
 		t.Fatalf("jump %q", m.jump)
+	}
+}
+
+func TestFilterCyclesAllThisWindowNeedsYou(t *testing.T) {
+	m := newModel("s")
+	m.now = t0
+	s := snap("working", "awaiting", "blocked")
+	other := s.panes["%c"]
+	other.Window = 2
+	s.panes["%c"] = other
+	m.Update(s)
+	m.own = "%a"
+	got := func() (ids []string) {
+		for _, r := range m.shown() {
+			ids = append(ids, r.Rec.Session)
+		}
+		return ids
+	}
+	if len(got()) != 3 {
+		t.Fatalf("all: %v", got())
+	}
+	key(m, 'f')
+	if g := got(); len(g) != 2 || g[0] != "a" || g[1] != "b" {
+		t.Fatalf("this window: %v", g)
+	}
+	key(m, 'f')
+	if g := got(); len(g) != 2 || g[0] != "b" || g[1] != "c" {
+		t.Fatalf("needs you: %v", g)
 	}
 }

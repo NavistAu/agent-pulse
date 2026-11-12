@@ -236,15 +236,15 @@ func doing(r Row, isStale bool, seen Seen, now time.Time) string {
 	return head
 }
 
-// meter is the prompt cache's remaining life as five cells, amber from 80 % used, red once expired.
+// meter is the prompt cache's remaining life as three cells, amber from 80 % used, red once expired.
 func meter(rec record.Record, now time.Time) string {
 	if rec.LastRequest == 0 || rec.CacheTTL == 0 {
-		return dim.Render("     ")
+		return dim.Render("   ")
 	}
 	left := 1 - float64(age(rec.LastRequest, now).Milliseconds())/float64(rec.CacheTTL)
-	full := int(left*5 + 0.999)
-	full = max(0, min(5, full))
-	bar := strings.Repeat("▰", full) + strings.Repeat("▱", 5-full)
+	full := int(left*3 + 0.999)
+	full = max(0, min(3, full))
+	bar := strings.Repeat("▰", full) + strings.Repeat("▱", 3-full)
 	switch badge.CacheLevel(rec, now) {
 	case "warn":
 		return amber.Render(bar)
@@ -270,9 +270,9 @@ func counts(rows []Row, now time.Time) string {
 			continue
 		}
 		g, _ := stateCell(Row{Rec: record.Record{State: s}}, false, now)
-		parts = append(parts, g+" "+strconv.Itoa(n[s]))
+		parts = append(parts, g+strconv.Itoa(n[s]))
 	}
-	return strings.Join(parts, "  ")
+	return strings.Join(parts, " ")
 }
 
 // lane is one line of a session's work: a label, what it is, and how long it has run.
@@ -345,82 +345,57 @@ func byStart[V any](m map[string]V, at func(V) int64) []string {
 	return keys
 }
 
-// item is one line of the table: a tmux session, a window, a Claude session, or one of its lanes.
+// item is one entry of the list: a window heading, a Claude session (two lines), or one of its lanes.
 type item struct {
-	kind  int
-	key   string
-	depth int
-	label string
-	rows   []Row // a group's sessions, or the one session
+	kind   int
+	key    string
+	label  string
+	rows   []Row // a window's sessions, or the one session
 	lane   *lane
-	folded bool // a group or window whose sessions are hidden, or a session whose lanes are
+	folded bool // a window whose sessions are hidden, or a session whose lanes are
 }
 
 const (
-	kGroup = iota
-	kWindow
+	kWindow = iota
 	kSession
 	kLane
 )
 
 func (it item) selectable() bool { return it.kind != kLane }
 
-// tree lays rows out as the table's lines, honouring folds; an open session reserves its high-water
-// count of lane lines so its neighbours do not move while its work comes and goes.
+// tree lays rows out under one heading per tmux window, honouring folds; an open session reserves its
+// high-water count of lane lines so its neighbours do not move while its work comes and goes.
 func tree(rows []Row, folded map[string]bool, open map[string]int, now time.Time) []item {
 	var out []item
 	for i := 0; i < len(rows); {
-		g := rows[i].Pane.Session
-		if rows[i].Pane.ID == "" {
-			g = ""
-		}
+		wk, label := windowOf(rows[i])
 		j := i
-		for j < len(rows) && groupOf(rows[j]) == g {
+		for j < len(rows) {
+			if k, _ := windowOf(rows[j]); k != wk {
+				break
+			}
 			j++
 		}
-		label := g
-		if g == "" {
-			label = "elsewhere"
-		}
-		gk := "g:" + g
-		out = append(out, item{kind: kGroup, key: gk, label: label, rows: rows[i:j], folded: folded[gk]})
-		if !folded[gk] {
-			for k := i; k < j; {
-				w := rows[k].Pane.Window
-				l := k
-				for l < j && rows[l].Pane.Window == w {
-					l++
+		out = append(out, item{kind: kWindow, key: wk, label: label, rows: rows[i:j], folded: folded[wk]})
+		if !folded[wk] {
+			for _, r := range rows[i:j] {
+				sk := "s:" + r.Rec.Session
+				hw, ok := open[sk]
+				out = append(out, item{kind: kSession, key: sk, rows: []Row{r}, folded: !ok})
+				if !ok {
+					continue
 				}
-				depth := 1
-				if g != "" {
-					wk := fmt.Sprintf("w:%s:%d", g, w)
-					out = append(out, item{kind: kWindow, key: wk, depth: 1,
-						label: fmt.Sprintf("%d %s", w, rows[k].Pane.WindowName), rows: rows[k:l], folded: folded[wk]})
-					depth = 2
-					if folded[wk] {
-						k = l
-						continue
+				ls := lanes(r.Rec, now)
+				if r.Ended.IsZero() {
+					open[sk] = max(hw, len(ls))
+				}
+				for n := range max(hw, len(ls)) {
+					it := item{kind: kLane, key: fmt.Sprintf("%s:%d", sk, n)}
+					if n < len(ls) {
+						it.lane = &ls[n]
 					}
+					out = append(out, it)
 				}
-				for _, r := range rows[k:l] {
-					sk := "s:" + r.Rec.Session
-					hw, ok := open[sk]
-					out = append(out, item{kind: kSession, key: sk, depth: depth, rows: []Row{r}, folded: !ok})
-					if ok {
-						ls := lanes(r.Rec, now)
-						if r.Ended.IsZero() {
-							open[sk] = max(hw, len(ls))
-						}
-						for n := range max(hw, len(ls)) {
-							it := item{kind: kLane, key: fmt.Sprintf("%s:%d", sk, n), depth: depth + 1}
-							if n < len(ls) {
-								it.lane = &ls[n]
-							}
-							out = append(out, it)
-						}
-					}
-				}
-				k = l
 			}
 		}
 		i = j
@@ -428,40 +403,35 @@ func tree(rows []Row, folded map[string]bool, open map[string]int, now time.Time
 	return out
 }
 
-func groupOf(r Row) string {
+// windowOf is a row's window key and heading, written as tmux names a window: session:index name.
+func windowOf(r Row) (string, string) {
 	if r.Pane.ID == "" {
-		return ""
+		return "w:", "elsewhere"
 	}
-	return r.Pane.Session
+	return fmt.Sprintf("w:%s:%d", r.Pane.Session, r.Pane.Window), fmt.Sprintf("%s:%d %s", r.Pane.Session, r.Pane.Window, r.Pane.WindowName)
 }
 
-// line draws one table line w cells wide.
-func line(it item, selected bool, seen map[string]Seen, now time.Time, w int) string {
+// lines draws one item, w cells wide: a session takes two lines, everything else one.
+func lines(it item, selected bool, seen map[string]Seen, now time.Time, w int) []string {
 	mark := " "
 	if selected {
 		mark = amber.Render("▌")
 	}
-	indent := strings.Repeat("  ", it.depth)
 	switch it.kind {
-	case kGroup, kWindow:
+	case kWindow:
 		fold := "▾"
 		if it.folded {
 			fold = "▸"
 		}
-		head := fold + " " + it.label
-		if it.kind == kGroup {
-			head = bold.Render(head)
-		}
-		left := mark + indent + head
 		c := counts(it.rows, now)
-		return fit(left, w-ansi.StringWidth(c)-1) + " " + c
+		return []string{fit(mark+dim.Render(fold+" "+it.label), w-ansi.StringWidth(c)-1) + " " + c}
 	case kLane:
 		if it.lane == nil {
-			return fit(mark+indent+dim.Render("│"), w)
+			return []string{fit(mark+"   "+dim.Render("│"), w)}
 		}
 		l := it.lane
-		body := dim.Render("│ ") + fit(l.label, 10) + " " + l.style.Render(l.text)
-		return fit(mark+indent+body, w-7) + " " + right(l.style.Render(l.right), 6)
+		t := right(l.style.Render(l.right), 5)
+		return []string{fit(mark+"   "+dim.Render("│ ")+dim.Render(l.label)+" "+l.style.Render(l.text), w-6) + " " + t}
 	}
 	r := it.rows[0]
 	isStale := stale(r, seen, now)
@@ -478,86 +448,69 @@ func line(it item, selected bool, seen map[string]Seen, now time.Time, w int) st
 		since = dur(age(r.Rec.Since, now))
 	}
 	if !r.Ended.IsZero() {
-		since = dur(now.Sub(r.Ended))
-	}
-	where := filepath.Base(r.Rec.Cwd)
-	if r.Rec.Branch != "" {
-		where += " · " + r.Rec.Branch
+		since = dur(now.Sub(r.Ended)) + " ago"
 	}
 	mt := meter(r.Rec, now)
 	if isStale || !r.Ended.IsZero() { // its last record no longer says what it is doing
 		mt = meter(record.Record{}, now)
 	}
-	tail := right(dim.Render(since), 5) + "  " + mt
-	if w >= 100 {
-		tail += "  " + fit(dim.Render(where), 22)
-	}
-	head := mark + indent + glyph + " " + fit(name, 14) + "  "
-	return fit(head+doing(r, isStale, seen[r.Rec.Session], now), w-ansi.StringWidth(tail)-2) + "  " + tail
-}
-
-// box frames lines in a w×h border with a title; extra lines are cut, the last shown as "…".
-func box(title string, lines []string, w, h int) []string {
-	inner := w - 2
-	t := " " + title + " "
-	if ansi.StringWidth(t) > inner-2 {
-		t = ansi.Truncate(t, inner-2, "…")
-	}
-	out := []string{dim.Render("┌─") + bold.Render(t) + dim.Render(strings.Repeat("─", max(0, inner-1-ansi.StringWidth(t)))+"┐")}
-	for i := range h - 2 {
-		s := ""
-		if i < len(lines) {
-			s = lines[i]
-		}
-		if i == h-3 && len(lines) > h-2 {
-			s = dim.Render("…")
-		}
-		out = append(out, dim.Render("│")+" "+fit(s, inner-2)+" "+dim.Render("│"))
-	}
-	return append(out, dim.Render("└"+strings.Repeat("─", inner)+"┘"))
+	tail := " " + right(dim.Render(since), 5) + " " + mt
+	first := fit(mark+glyph+" "+name, w-ansi.StringWidth(tail)) + tail
+	return []string{first, fit(mark+"  "+doing(r, isStale, seen[r.Rec.Session], now), w)}
 }
 
 // View is everything Render needs.
 type View struct {
 	Items   []item
 	Sel     int // index into Items
-	Offset  int // first table line shown
+	Offset  int // first list line shown
 	Seen    map[string]Seen
 	Now     time.Time
 	W, H    int
 	Status  string // comb connection, or "demo"
+	Filter  string
 	Note    string // a one-off message for the footer
 	AllRows []Row
 }
 
-// TableHeight is how many item lines fit in the table at this size.
-func TableHeight(w, h int) int { return max(1, h-4) }
+// Chrome is the lines Render keeps for itself: two at the top, one at the bottom.
+const Chrome = 3
 
-// Render draws the whole screen.
+// List draws every item; first is where the selected item's lines begin and n how many it has.
+func List(v View, w int) (out []string, first, n int) {
+	for i, it := range v.Items {
+		ls := lines(it, i == v.Sel, v.Seen, v.Now, w)
+		if i == v.Sel {
+			first, n = len(out), len(ls)
+		}
+		out = append(out, ls...)
+	}
+	return out, first, n
+}
+
+// Render draws the whole screen: a header, the list from Offset, and a footer.
 func Render(v View) string {
-	w, h := max(v.W, 60), max(v.H, 12)
-	head := bold.Render(" pulse ") + "  " + counts(v.AllRows, v.Now)
-	stat := dim.Render(v.Status + " · " + v.Now.Format("15:04:05") + " ")
-	lines := []string{fit(head, w-ansi.StringWidth(stat)) + stat}
-
-	th := TableHeight(w, h) + 2
-	var tl []string
+	w, h := max(v.W, 24), max(v.H, 6)
+	out := []string{fit(bold.Render("pulse")+" "+counts(v.AllRows, v.Now), w)}
+	sub := v.Filter
+	if v.Status != "comb live" {
+		sub += " · " + v.Status
+	}
+	out = append(out, fit(dim.Render(sub), w))
+	list, _, _ := List(v, w)
 	if len(v.Items) == 0 {
-		tl = []string{dim.Render("no Claude sessions on this tmux server")}
+		list = []string{dim.Render("no Claude sessions here")}
 	}
-	for i := v.Offset; i < len(v.Items) && i < v.Offset+th-2; i++ {
-		tl = append(tl, line(v.Items[i], i == v.Sel, v.Seen, v.Now, w-4))
+	for i := range h - Chrome {
+		s := ""
+		if j := v.Offset + i; j < len(list) {
+			s = list[j]
+		}
+		out = append(out, fit(s, w))
 	}
-	lines = append(lines, box(fmt.Sprintf("sessions %d", len(v.AllRows)), tl, w, th)...)
-
-	keys := "↑↓ move  ←→ fold  enter jump  n next needing you  q quit"
-	if v.Sel >= 0 && v.Sel < len(v.Items) && v.Items[v.Sel].kind == kSession {
-		keys = "↑↓ move  → open  ← close  enter jump  n next needing you  q quit"
-	}
-	foot := dim.Render(" " + keys)
+	foot := dim.Render("⏎ jump  n next  f filter  ←→ fold")
 	if v.Note != "" {
-		foot = " " + amber.Render(v.Note)
+		foot = amber.Render(v.Note)
 	}
-	lines = append(lines, fit(foot, w))
-	return strings.Join(lines, "\n")
+	return strings.Join(append(out, fit(foot, w)), "\n")
 }

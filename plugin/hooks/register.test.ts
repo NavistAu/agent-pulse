@@ -334,7 +334,7 @@ test('session.start writes pulse.tmux with the binary path', async ($, on) => {
   const root = rootIn(s.files[CONF])
   expect(root).toMatch(/\/plugin$/)
   expect(s.files[CONF]).toBe(tmuxConf(root!))
-  expect(s.files[CONF]).toContain(`bind-key C-p display-popup -E -w 90% -h 70% '${root}/bin/pulse tui'`)
+  expect(s.files[CONF]).toContain(`bind-key C-p display-popup -E -w 90% -h 70% '${root}/bin/pulse tui --popup'`)
   expect(s.files[CONF]).toContain('set -g status-interval 1')
 })
 

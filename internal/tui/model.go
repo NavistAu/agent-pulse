@@ -3,7 +3,6 @@ package tui
 import (
 	"os"
 	"sort"
-	"strconv"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -29,7 +28,10 @@ type model struct {
 	panes  map[string]tmux.Pane
 	seen   map[string]Seen
 	ghosts map[string]Row       // sessions that disappeared, kept for ghostFor
-	folded map[string]bool      // group and window keys
+	folded map[string]bool      // window keys
+	filter int                  // index into filters
+	own    string               // this TUI's own pane, for the "this window" filter
+	popup  bool                 // enter jumps and quits; a sidebar stays
 	open   map[string]int       // session keys showing lanes → high-water lane count
 	sel    string               // selected item key: selection follows the item, not the line
 	selIdx int                  // its last line, to land near it when it goes
@@ -60,7 +62,26 @@ func (m *model) rows() []Row {
 	return rows
 }
 
-func (m *model) items() []item { return tree(m.rows(), m.folded, m.open, m.now) }
+var filters = []string{"all sessions", "this window", "needs you"}
+
+// shown is the rows the current filter keeps.
+func (m *model) shown() []Row {
+	rows := m.rows()
+	if m.filter == 0 {
+		return rows
+	}
+	here, _ := windowOf(Row{Pane: m.panes[m.own]})
+	var out []Row
+	for _, r := range rows {
+		k, _ := windowOf(r)
+		if (m.filter == 1 && k == here && m.own != "") || (m.filter == 2 && needsYou(r, stale(r, m.seen, m.now))) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func (m *model) items() []item { return tree(m.shown(), m.folded, m.open, m.now) }
 
 // apply takes a new snapshot: sessions that vanished become ghosts, seq changes refresh liveness.
 func (m *model) apply(s snapMsg) {
@@ -119,16 +140,8 @@ func (m *model) move(d int) {
 	}
 }
 
-// parent is the key of the group or window above line i.
-func parent(items []item, i int) string {
-	for j := i - 1; j >= 0; j-- {
-		if items[j].depth < items[i].depth && items[j].selectable() {
-			return items[j].key
-		}
-	}
-	return ""
-}
-
+// fold closes (left) or opens (right) the selected window or session; left on a closed session
+// selects its window.
 func (m *model) fold(close bool) {
 	items := m.items()
 	i := m.cursor(items)
@@ -140,19 +153,13 @@ func (m *model) fold(close bool) {
 	case it.kind == kSession && close && !it.folded:
 		delete(m.open, it.key)
 	case it.kind == kSession && close:
-		if p := parent(items, i); p != "" {
-			m.sel = p
-		}
+		m.sel, _ = windowOf(it.rows[0])
 	case it.kind == kSession:
 		if _, ok := m.open[it.key]; !ok {
 			m.open[it.key] = 0
 		}
-	case close && !it.folded:
-		m.folded[it.key] = true
 	case close:
-		if p := parent(items, i); p != "" {
-			m.sel = p
-		}
+		m.folded[it.key] = true
 	default:
 		delete(m.folded, it.key)
 	}
@@ -185,10 +192,10 @@ func (m *model) next() {
 		}
 	}
 	r := want[k]
-	g := groupOf(r)
-	delete(m.folded, "g:"+g)
-	if g != "" {
-		delete(m.folded, "w:"+g+":"+strconv.Itoa(r.Pane.Window))
+	wk, _ := windowOf(r)
+	delete(m.folded, wk)
+	if m.filter == 1 {
+		m.filter = 0 // it may be in another window
 	}
 	m.sel = "s:" + r.Rec.Session
 }
@@ -228,6 +235,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.fold(false)
 		case "n", "tab":
 			m.next()
+		case "f":
+			m.filter = (m.filter + 1) % len(filters)
 		case "enter":
 			items := m.items()
 			i := m.cursor(items)
@@ -251,8 +260,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.say("demo: would jump to " + Name(it.rows[0]))
 				break
 			}
-			m.jump = it.rows[0].Rec.Tmux.Pane
-			return m, tea.Quit
+			if m.popup {
+				m.jump = it.rows[0].Rec.Tmux.Pane
+				return m, tea.Quit
+			}
+			if err := tmux.Jump(m.socket, it.rows[0].Rec.Tmux.Pane); err != nil {
+				m.say("jump failed: " + err.Error())
+			}
 		}
 	}
 	return m, nil
@@ -262,28 +276,31 @@ func (m *model) View() tea.View {
 	items := m.items()
 	i := m.cursor(items)
 	m.selIdx = max(i, 0)
-	th := TableHeight(max(m.w, 60), max(m.h, 12))
-	if i >= 0 {
-		if i < m.offset {
-			m.offset = i
-		}
-		if i >= m.offset+th {
-			m.offset = i - th + 1
-		}
+	v := View{Items: items, Sel: i, Seen: m.seen, Now: m.now, W: m.w, H: m.h, Status: m.status,
+		Filter: filters[m.filter], Note: m.note, AllRows: m.rows()}
+	list, first, n := List(v, max(m.w, 24))
+	room := max(m.h, 6) - Chrome
+	if first < m.offset {
+		m.offset = first
 	}
-	m.offset = max(0, min(m.offset, len(items)-th))
-	v := tea.NewView(Render(View{Items: items, Sel: i, Offset: m.offset, Seen: m.seen, Now: m.now,
-		W: m.w, H: m.h, Status: m.status, Note: m.note, AllRows: m.rows()}))
-	v.AltScreen = true
-	return v
+	if first+n > m.offset+room {
+		m.offset = first + n - room
+	}
+	m.offset = max(0, min(m.offset, len(list)-room))
+	v.Offset = m.offset
+	tv := tea.NewView(Render(v))
+	tv.AltScreen = true
+	return tv
 }
 
-// Run shows the popup until q or enter; enter then moves this client to the chosen pane.
+// Run shows the list until q. Enter moves this client to the chosen pane; as a popup it then quits.
 // With demo, simulated sessions stand in for comb.
-func Run(demo bool) error {
+func Run(demo, popup bool) error {
 	m := newModel(record.Socket(os.Getenv("TMUX")))
+	m.own, m.popup = os.Getenv("TMUX_PANE"), popup
 	if demo {
 		m.demo, m.status = NewSim(time.Now()), "demo"
+		m.own = "%101" // the first simulated pane
 		_, err := tea.NewProgram(m).Run()
 		return err
 	}

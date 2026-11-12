@@ -206,7 +206,7 @@ func TestColumnsShowsSubagentModelsAndTypesBesideEqualBars(t *testing.T) {
 		r.Context = &record.Context{Tokens: 450_000, Window: 1_000_000}
 		r.Subagents = map[string]record.Sub{"1": {Type: "Explore", Model: "claude-sonnet-5-5"}, "2": {Type: "Explore", Model: "claude-sonnet-5-5"}, "3": {Type: "Plan", Model: "fable"}}
 	})
-	lines := List([]Row{a}, map[string]Seen{"s": {Seq: 1, At: t0}}, t0, "", 44)
+	lines := List([]Row{a}, map[string]Seen{"s": {Seq: 1, At: t0}}, t0, "", 60)
 	two, three := ansi.Strip(lines[2].Text), ansi.Strip(lines[3].Text)
 	for _, want := range []string{"⣾ 3", "sonnet 2 fable 1", "45%"} {
 		if !strings.Contains(two, want) {

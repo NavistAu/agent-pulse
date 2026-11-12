@@ -12,7 +12,14 @@ const LANES = { plugin: 'pulse', key: 'lanes' } as const
 const PUBLISHED = { plugin: 'pulse', key: 'published' } as const
 const HEARTBEAT = 5000
 const TTL = '15s' // comb drops a session that stops renewing within ~2× this
-const CACHE_TTL = 5 * 60_000 // shortcut: assumes the 5-minute prompt cache; read the session's real TTL once the engine exposes it
+// The prompt cache's lifetime, as the engine picks it: an hour when ENABLE_PROMPT_CACHING_1H is set
+// and FORCE_PROMPT_CACHING_5M is not. shortcut: reads the switches, not the engine's choice, which
+// no event reports outside a model switch; read it from there if the engine ever exposes it.
+async function cacheTtl($: EngineInterface) {
+  const on = (v?: string) => !!v && v !== '0' && v !== 'false'
+  return on(await $.env.get('ENABLE_PROMPT_CACHING_1H')) && !on(await $.env.get('FORCE_PROMPT_CACHING_5M'))
+    ? 60 * 60_000 : 5 * 60_000
+}
 
 // Module state: reset by a reload, restored from $.state by the first hook to run (`ready`).
 let L: Lanes = empty()
@@ -131,7 +138,7 @@ async function publishOnce($: EngineInterface) {
   const usage = await $.session.usage().catch(() => undefined)
   const model = await $.session.model().catch(() => undefined)
   const rec = record(L, {
-    session, cwd, branch, tmux: await paneInfo($), since, seq, cacheTtl: CACHE_TTL,
+    session, cwd, branch, tmux: await paneInfo($), since, seq, cacheTtl: await cacheTtl($),
     ...(usage ? { startedAt: usage.startedAt, context: usage.context, ...(usage.cost ? { cost: usage.cost.usd } : {}) } : {}),
     ...(version ? { version } : {}), ...(model ? { model } : {}),
   }, now)

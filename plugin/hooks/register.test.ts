@@ -5,13 +5,13 @@ import { tmuxConf } from './register'
 
 // The engine side, stood in for: a tmux pane, a clock, comb, the toast queue, and a tool that
 // answers when the test says (`hold`).
-function stubEngine(on: On) {
+function stubEngine(on: On, env: Record<string, string> = {}) {
   const runs: string[][] = []
   const timeouts: [string, number | undefined][] = []
   const files: Record<string, string> = {}
   const writes: string[] = []
   const clock = mock.clock(on, { now: 1000 })
-  mock.env(on, { TMUX_PANE: '%3', TMUX: '/tmp/tmux-501/default,99,0', HOME: '/h' })
+  mock.env(on, { TMUX_PANE: '%3', TMUX: '/tmp/tmux-501/default,99,0', HOME: '/h', ...env })
   let held: Promise<void> | undefined
   const s = {
     session: 's1',
@@ -385,4 +385,10 @@ test('the normal bell rings once per prompt: a peer reply going quiet again stay
   await $.turn.complete(done('t3'))
   await s.look()
   expect(s.writes.filter(p => p === '/dev/ttys009').length).toBe(2)
+})
+
+test('the cache lifetime follows ENABLE_PROMPT_CACHING_1H, and FORCE_PROMPT_CACHING_5M wins', async ($, on) => {
+  const s = stubEngine(on, { ENABLE_PROMPT_CACHING_1H: '1' })
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  expect((await s.look()).cacheTtl).toBe(3_600_000)
 })

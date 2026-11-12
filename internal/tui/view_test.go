@@ -84,7 +84,7 @@ func TestListLaysOutWindowsAgentsAndCounts(t *testing.T) {
 		}
 	}
 	all := strings.Join(got, "\n")
-	for _, want := range []string{"▸1 w", "└ 0 api", "! asks", "23%", "shells    1", "subagents 2 sonnet 1 fable", "2 web", "◇ idle", "cold"} {
+	for _, want := range []string{"▸1 w", "▶ 0 api", "! asks", "23%", "shells    1", "subagents 2 sonnet 1 fable", "2 web", "◇ idle", "cold"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("missing %q in\n%s", want, all)
 		}
@@ -140,6 +140,17 @@ func TestTextColoursMeetAAA(t *testing.T) {
 	for _, c := range append([]string{Red, Amber, Green, Text, Dim, Current, TbName, PaneTag}, windowColours...) {
 		if r := (luminance(c) + 0.05) / (bg + 0.05); r < 7 {
 			t.Errorf("%s on %s: %.2f:1", c, Background, r)
+		}
+	}
+}
+
+func TestTextKeepsAAAOnTheContextTint(t *testing.T) {
+	for _, bg := range []string{CtxTint, CtxHigh} {
+		l := luminance(bg)
+		for _, c := range []string{Red, Amber, Green, Text, Dim} {
+			if r := (luminance(c) + 0.05) / (l + 0.05); r < 7 {
+				t.Errorf("%s on %s: %.2f:1", c, bg, r)
+			}
 		}
 	}
 }

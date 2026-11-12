@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 
 	"pulse/internal/badge"
@@ -29,7 +30,6 @@ const (
 	TbName     = "#5fff00" // tmux-bridge name, as the pane border draws it
 	PaneTag    = "#af87ff" // pane tag (@pane_tag): the border's #af5fff, lifted to 7:1
 	Faint      = "#585858" // rules and idle bars only, never text that must be read
-	SelBg      = "#303030"
 )
 
 // Window colours: each window gets one, by index, all 7:1 on Background.
@@ -185,7 +185,8 @@ func Classify(r Row, seen map[string]Seen, now time.Time) Status {
 	case "unsure":
 		return Status{Word: "check", Glyph: "?", Style: amber, Needs: true, Detail: "stopped without saying it was done"}
 	case "awaiting":
-		if !hasCache || left > 0 { // no reading yet (just loaded): not known to be cold
+		// With no reading yet (just loaded), judge by how long it has been finished.
+		if left > 0 || (!hasCache && since < time.Duration(max(rec.CacheTTL, 300_000))*time.Millisecond) {
 			return Status{Word: "done", Glyph: "◆", Style: green.Bold(true), Needs: true, Detail: "done · your turn"}
 		}
 		return Status{Word: "idle", Glyph: "◇", Style: dim, Idle: true, Detail: "idle · cache cold"}
@@ -444,11 +445,19 @@ func agentLines(r Row, last bool, bar string, idle bool, seen map[string]Seen, n
 			cache = dim.Render(clock(left))
 		}
 	}
-	lead := bar + faint.Render(branch) + idxStyle.Render(right(idx, 2)) + " "
+	if selected {
+		branch = "▶"
+	}
+	branchStyle := faint
+	if selected {
+		branchStyle = amber.Bold(true)
+		nameStyle = nameStyle.Bold(true)
+	}
+	lead := bar + branchStyle.Render(branch) + idxStyle.Render(right(idx, 2)) + " "
 	rest := fit(nameStyle.Render(Name(r)), nameWidth(w)) + " " + fit(st.Style.Render(glyph+" "+st.Word), colState) +
 		right(dim.Render(since), colFor) + right(ctx, colCtx) + right(cache, colCache)
-	if selected { // a band behind the row, keeping its colours
-		rest = lipgloss.NewStyle().Background(lipgloss.Color(SelBg)).Render(rest)
+	if r.Ended.IsZero() {
+		rest = gauges(rest, rec, st, now)
 	}
 	count := func(label string, n int, detail string) Line {
 		v := faint.Render("·")
@@ -650,4 +659,54 @@ func Headline(rows []Row, seen map[string]Seen, now time.Time) string {
 		return dim.Render("all quiet")
 	}
 	return strings.Join(parts, "  ")
+}
+
+// Gauge colours: the context tint sits behind text, so every text colour keeps 7:1 on it.
+const (
+	CtxTint  = "#0f1d26" // context used, behind the row
+	CtxHigh  = "#2a1a08" // context used past 70 %
+	CacheBar = "#808080" // cache left, as an underline, when nothing presses
+)
+
+// gauges draws two meters into an agent row without using a cell: the context window's fill as a
+// tint behind the row, from the left, and the prompt cache's remaining life as an underline, from
+// the left, amber or red when the session needs the person before it runs out.
+func gauges(row string, rec record.Record, st Status, now time.Time) string {
+	w := ansi.StringWidth(row)
+	buf := uv.NewScreenBuffer(w, 1)
+	uv.NewStyledString(row).Draw(buf, buf.Bounds())
+	tint := 0
+	tintColour := lipgloss.Color(CtxTint)
+	if c := rec.Context; c != nil && c.Window > 0 {
+		f := float64(c.Tokens) / float64(c.Window)
+		tint = int(f*float64(w) + 0.5)
+		if f >= 0.7 {
+			tintColour = lipgloss.Color(CtxHigh)
+		}
+	}
+	under, underColour := 0, lipgloss.Color(CacheBar)
+	if left, ok := cacheLeft(rec, now); ok && left > 0 {
+		total := time.Duration(rec.CacheTTL) * time.Millisecond
+		under = int(float64(left)/float64(total)*float64(w) + 0.5)
+		switch {
+		case st.Needs && left < time.Minute:
+			underColour = lipgloss.Color(Red)
+		case st.Needs:
+			underColour = lipgloss.Color(Amber)
+		}
+	}
+	for x := 0; x < w; x++ {
+		c := buf.CellAt(x, 0)
+		if c == nil {
+			continue
+		}
+		if x < tint {
+			c.Style.Bg = tintColour
+		}
+		if x < under {
+			c.Style.Underline = uv.UnderlineStyleSingle
+			c.Style.UnderlineColor = underColour
+		}
+	}
+	return buf.Render()
 }

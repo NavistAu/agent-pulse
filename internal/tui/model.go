@@ -2,6 +2,8 @@ package tui
 
 import (
 	"os"
+	"sort"
+	"strconv"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -11,56 +13,245 @@ import (
 	"pulse/internal/tmux"
 )
 
-type frameMsg struct{ v any }
+// snapMsg is every session on this server and its panes, from comb or the demo.
+type snapMsg struct {
+	recs  []record.Record
+	panes map[string]tmux.Pane
+	at    time.Time
+}
+type statusMsg string
 type tickMsg time.Time
 
 type model struct {
 	socket string
-	rows   []Row
+	status string
+	recs   []record.Record
+	panes  map[string]tmux.Pane
 	seen   map[string]Seen
-	cursor int
-	width  int
+	ghosts map[string]Row       // sessions that disappeared, kept for ghostFor
+	folded map[string]bool      // group and window keys
+	open   map[string]int       // session keys showing lanes → high-water lane count
+	sel    string               // selected item key: selection follows the item, not the line
+	selIdx int                  // its last line, to land near it when it goes
+	offset int
+	w, h   int
 	now    time.Time
 	jump   string // pane to switch to after the program exits
+	note   string
+	noteAt time.Time
+	demo   *Sim
 }
 
-func tick() tea.Cmd { return tea.Tick(time.Second, func(t time.Time) tea.Msg { return tickMsg(t) }) }
+func newModel(socket string) *model {
+	return &model{socket: socket, status: "comb connecting", seen: map[string]Seen{}, ghosts: map[string]Row{},
+		folded: map[string]bool{}, open: map[string]int{}, now: time.Now(), w: 80, h: 24}
+}
+
+func tick() tea.Cmd { return tea.Tick(spin, func(t time.Time) tea.Msg { return tickMsg(t) }) }
 
 func (m *model) Init() tea.Cmd { return tick() }
+
+func (m *model) rows() []Row {
+	rows := Rows(m.recs, m.panes)
+	for _, g := range m.ghosts {
+		rows = append(rows, g)
+	}
+	sortRows(rows)
+	return rows
+}
+
+func (m *model) items() []item { return tree(m.rows(), m.folded, m.open, m.now) }
+
+// apply takes a new snapshot: sessions that vanished become ghosts, seq changes refresh liveness.
+func (m *model) apply(s snapMsg) {
+	live := map[string]bool{}
+	for _, r := range s.recs {
+		live[r.Session] = true
+		delete(m.ghosts, r.Session)
+		if v, ok := m.seen[r.Session]; !ok || v.Seq != r.Seq {
+			m.seen[r.Session] = Seen{Seq: r.Seq, At: m.now}
+		}
+	}
+	for _, r := range Rows(m.recs, m.panes) {
+		if !live[r.Rec.Session] {
+			r.Ended = m.now
+			m.ghosts[r.Rec.Session] = r
+		}
+	}
+	m.recs, m.panes = s.recs, s.panes
+}
+
+func (m *model) expire() {
+	for id, g := range m.ghosts {
+		if m.now.Sub(g.Ended) > ghostFor {
+			delete(m.ghosts, id)
+			delete(m.seen, id)
+			delete(m.open, "s:"+id)
+		}
+	}
+}
+
+// cursor is the selected line, re-found by key; a vanished key lands on the nearest line.
+func (m *model) cursor(items []item) int {
+	for i, it := range items {
+		if it.key == m.sel {
+			return i
+		}
+	}
+	i := min(m.selIdx, len(items)-1)
+	for i > 0 && !items[i].selectable() {
+		i--
+	}
+	if i >= 0 && i < len(items) {
+		m.sel = items[i].key
+	}
+	return i
+}
+
+func (m *model) move(d int) {
+	items := m.items()
+	i := m.cursor(items)
+	for j := i + d; j >= 0 && j < len(items); j += d {
+		if items[j].selectable() {
+			m.sel = items[j].key
+			return
+		}
+	}
+}
+
+// parent is the key of the group or window above line i.
+func parent(items []item, i int) string {
+	for j := i - 1; j >= 0; j-- {
+		if items[j].depth < items[i].depth && items[j].selectable() {
+			return items[j].key
+		}
+	}
+	return ""
+}
+
+func (m *model) fold(close bool) {
+	items := m.items()
+	i := m.cursor(items)
+	if i < 0 {
+		return
+	}
+	it := items[i]
+	switch {
+	case it.kind == kSession && close && !it.folded:
+		delete(m.open, it.key)
+	case it.kind == kSession && close:
+		if p := parent(items, i); p != "" {
+			m.sel = p
+		}
+	case it.kind == kSession:
+		if _, ok := m.open[it.key]; !ok {
+			m.open[it.key] = 0
+		}
+	case close && !it.folded:
+		m.folded[it.key] = true
+	case close:
+		if p := parent(items, i); p != "" {
+			m.sel = p
+		}
+	default:
+		delete(m.folded, it.key)
+	}
+}
+
+// next selects the next session needing you: blocked, then awaiting, then unsure, longest waiting first.
+func (m *model) next() {
+	rank := map[string]int{"blocked": 0, "awaiting": 1, "unsure": 2}
+	var want []Row
+	for _, r := range Rows(m.recs, m.panes) {
+		if _, ok := rank[r.Rec.State]; ok {
+			want = append(want, r)
+		}
+	}
+	if len(want) == 0 {
+		m.say("nobody needs you")
+		return
+	}
+	sort.SliceStable(want, func(i, j int) bool {
+		a, b := want[i].Rec, want[j].Rec
+		if rank[a.State] != rank[b.State] {
+			return rank[a.State] < rank[b.State]
+		}
+		return a.Since < b.Since
+	})
+	k := 0
+	for i, r := range want {
+		if "s:"+r.Rec.Session == m.sel {
+			k = (i + 1) % len(want)
+		}
+	}
+	r := want[k]
+	g := groupOf(r)
+	delete(m.folded, "g:"+g)
+	if g != "" {
+		delete(m.folded, "w:"+g+":"+strconv.Itoa(r.Pane.Window))
+	}
+	m.sel = "s:" + r.Rec.Session
+}
+
+func (m *model) say(s string) { m.note, m.noteAt = s, m.now }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.width = msg.Width
+		m.w, m.h = msg.Width, msg.Height
 	case tickMsg:
 		m.now = time.Time(msg)
+		if m.demo != nil {
+			m.apply(m.demo.Step(m.now))
+		}
+		m.expire()
+		if m.note != "" && m.now.Sub(m.noteAt) > 3*time.Second {
+			m.note = ""
+		}
 		return m, tick()
-	case frameMsg:
-		m.now = time.Now()
-		recs, err := record.Decode(msg.v, m.socket)
-		if err != nil {
-			return m, nil
-		}
-		panes, _ := tmux.Panes(m.socket) // no pane names is still a usable view
-		m.rows = Rows(recs, panes)
-		for _, r := range recs {
-			if s, ok := m.seen[r.Session]; !ok || s.Seq != r.Seq {
-				m.seen[r.Session] = Seen{Seq: r.Seq, At: m.now}
-			}
-		}
-		m.cursor = min(m.cursor, max(0, len(m.rows)-1))
+	case statusMsg:
+		m.status = string(msg)
+	case snapMsg:
+		m.now = msg.at
+		m.apply(msg)
 	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "q", "esc", "ctrl+c":
 			return m, tea.Quit
 		case "up", "k":
-			m.cursor = max(0, m.cursor-1)
+			m.move(-1)
 		case "down", "j":
-			m.cursor = min(len(m.rows)-1, m.cursor+1)
+			m.move(1)
+		case "left", "h":
+			m.fold(true)
+		case "right", "l", "space":
+			m.fold(false)
+		case "n", "tab":
+			m.next()
 		case "enter":
-			if m.cursor < len(m.rows) {
-				m.jump = m.rows[m.cursor].Rec.Tmux.Pane
+			items := m.items()
+			i := m.cursor(items)
+			if i < 0 {
+				break
 			}
+			it := items[i]
+			if it.kind != kSession {
+				if it.folded {
+					delete(m.folded, it.key)
+				} else {
+					m.folded[it.key] = true
+				}
+				break
+			}
+			if !it.rows[0].Ended.IsZero() {
+				m.say("that session has ended")
+				break
+			}
+			if m.demo != nil {
+				m.say("demo: would jump to " + Name(it.rows[0]))
+				break
+			}
+			m.jump = it.rows[0].Rec.Tmux.Pane
 			return m, tea.Quit
 		}
 	}
@@ -68,12 +259,34 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) View() tea.View {
-	return tea.NewView(Render(m.rows, m.seen, m.now, m.cursor, max(m.width, 60)))
+	items := m.items()
+	i := m.cursor(items)
+	m.selIdx = max(i, 0)
+	th := TableHeight(max(m.w, 60), max(m.h, 12))
+	if i >= 0 {
+		if i < m.offset {
+			m.offset = i
+		}
+		if i >= m.offset+th {
+			m.offset = i - th + 1
+		}
+	}
+	m.offset = max(0, min(m.offset, len(items)-th))
+	v := tea.NewView(Render(View{Items: items, Sel: i, Offset: m.offset, Seen: m.seen, Now: m.now,
+		W: m.w, H: m.h, Status: m.status, Note: m.note, AllRows: m.rows()}))
+	v.AltScreen = true
+	return v
 }
 
 // Run shows the popup until q or enter; enter then moves this client to the chosen pane.
-func Run() error {
-	m := &model{socket: record.Socket(os.Getenv("TMUX")), seen: map[string]Seen{}, now: time.Now(), width: 80}
+// With demo, simulated sessions stand in for comb.
+func Run(demo bool) error {
+	m := newModel(record.Socket(os.Getenv("TMUX")))
+	if demo {
+		m.demo, m.status = NewSim(time.Now()), "demo"
+		_, err := tea.NewProgram(m).Run()
+		return err
+	}
 	p := tea.NewProgram(m)
 	c, err := source.Client()
 	if err != nil {
@@ -82,7 +295,20 @@ func Run() error {
 	defer c.Close()
 	go func() {
 		for {
-			_ = source.Watch(c, func(v any) { p.Send(frameMsg{v}) })
+			first := true
+			_ = source.Watch(c, func(v any) {
+				if first {
+					p.Send(statusMsg("comb live"))
+					first = false
+				}
+				recs, err := record.Decode(v, m.socket)
+				if err != nil {
+					return
+				}
+				panes, _ := tmux.Panes(m.socket) // no pane names is still a usable view
+				p.Send(snapMsg{recs, panes, time.Now()})
+			})
+			p.Send(statusMsg("comb reconnecting"))
 			time.Sleep(time.Second) // the daemon restarted or the stream failed: watch again
 		}
 	}()

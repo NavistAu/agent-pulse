@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"pulse/internal/record"
@@ -41,19 +42,26 @@ func TestRowsGroupAndSort(t *testing.T) {
 	}
 }
 
-func TestRenderTree(t *testing.T) {
+func TestRenderTableAndInspector(t *testing.T) {
 	seen := map[string]Seen{"s1": {Seq: 5, At: t0}, "s2": {Seq: 9, At: t0}, "s3": {Seq: 1, At: t0.Add(-20 * time.Second)}}
-	out := ansi.Strip(Render(fixture(), seen, t0, 1, 100))
+	rows := fixture()
+	items := tree(rows, map[string]bool{}, map[string]int{"s:s1": 0}, t0)
+	sel := -1
+	for i, it := range items {
+		if it.key == "s:s1" {
+			sel = i
+		}
+	}
+	out := ansi.Strip(Render(View{Items: items, Sel: sel, Seen: seen, Now: t0, W: 140, H: 40, Status: "comb live", AllRows: rows}))
 	for _, want := range []string{
-		"pulse · 3 sessions",
-		"alpha", "  1 edit", "main", "  2 pulse test", "(unknown pane)",
-		"▌ %20  scratchpad (main)", "blocked", "cache 1m / 5m",
-		"main    thinking",
-		"Bash    ping -c 30 127.0.0.1", "4m",
-		"bg      shell · sleep 40", "2m",
-		"cron    */5 * * * *",
-		"!       permission: Bash", "12s",
-		"stale",
+		"pulse", "comb live", "sessions 3",
+		"alpha", "1 edit", "main", "2 pulse test", "elsewhere",
+		"scratchpad", "blocked", "stale",
+		"waiting on you", "permission: Bash",
+		"foreground", "ping -c 30 127.0.0.1", "4m00",
+		"background", "sleep 40",
+		"wakeups", "*/5 * * * *",
+		"cache ▰▰▰▰▱", "last call 1m00 ago",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in\n%s", want, out)
@@ -62,11 +70,40 @@ func TestRenderTree(t *testing.T) {
 	if strings.Count(out, "▌") != 1 {
 		t.Errorf("one cursor expected:\n%s", out)
 	}
+	if n := strings.Count(out, "\n") + 1; n != 40 {
+		t.Errorf("%d lines, want 40", n)
+	}
 }
 
-func TestDuration(t *testing.T) {
-	for d, want := range map[time.Duration]string{12 * time.Second: "12s", 2*time.Minute + 5*time.Second: "2m", 65 * time.Minute: "1h05m"} {
-		if got := duration(d); got != want {
+// The screen's shape holds still while sessions churn: same line count, same width, every frame.
+func TestDemoKeepsTheLayoutFixed(t *testing.T) {
+	for _, size := range [][2]int{{160, 40}, {90, 30}} {
+		m := newModel("demo")
+		m.demo = NewSim(t0)
+		m.w, m.h = size[0], size[1]
+		for s := range 1500 { // five simulated minutes
+			m.Update(tickMsg(t0.Add(time.Duration(s) * spin)))
+			if s%50 == 0 {
+				m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+				m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+			}
+			out := m.View().Content
+			lines := strings.Split(out, "\n")
+			if len(lines) != size[1] {
+				t.Fatalf("%v step %d: %d lines", size, s, len(lines))
+			}
+			for i, l := range lines {
+				if w := ansi.StringWidth(l); w != size[0] {
+					t.Fatalf("%v step %d line %d: width %d\n%s", size, s, i, w, ansi.Strip(out))
+				}
+			}
+		}
+	}
+}
+
+func TestDur(t *testing.T) {
+	for d, want := range map[time.Duration]string{12 * time.Second: "12s", 2*time.Minute + 5*time.Second: "2m05", 12 * time.Minute: "12m", 65 * time.Minute: "1h05"} {
+		if got := dur(d); got != want {
 			t.Errorf("%v: got %q want %q", d, got, want)
 		}
 	}

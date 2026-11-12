@@ -59,7 +59,8 @@ type Record struct {
 	CacheTTL            int64            `json:"cacheTtl"`
 	Seq                 int64            `json:"seq"`
 	Main                bool             `json:"main"`
-	Fg                  map[string]Fg    `json:"fg"`
+	Compacting          int64            `json:"compacting"` // when a compaction began; 0 when none runs
+	Fg                 map[string]Fg    `json:"fg"`
 	Agents              map[string]Agent `json:"agents"`
 	Background          []Bg             `json:"background"`
 	BackgroundUncertain bool             `json:"backgroundUncertain"`

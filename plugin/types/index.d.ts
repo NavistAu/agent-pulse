@@ -22,11 +22,13 @@ export type Lanes = {
   blocked: Record<string, Cause>
   lastRequest: number // last main model request, epoch ms
   title: string
+  peer?: string // the main turn's last tool call was a SendMessage to this agent or session: it waits on them, not the person
+  belled?: boolean // the normal bell has rung since the person's last prompt: a peer's reply or a background result going quiet again does not ring twice
   compacting?: number // when the main conversation's compaction began, epoch ms; absent when none runs
 
 }
 
-export type State = 'blocked' | 'working' | 'unsure' | 'background' | 'sleeping' | 'awaiting'
+export type State = 'blocked' | 'working' | 'unsure' | 'background' | 'sleeping' | 'waiting' | 'awaiting'
 
 declare module 'claude-code' {
   interface PluginState {

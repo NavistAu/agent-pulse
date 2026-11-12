@@ -360,3 +360,29 @@ test('a compaction shows the session working and compacting until it is done', a
   await compact
   expect(await s.look()).toMatchObject({ state: 'awaiting', compacting: 0 })
 })
+
+test('the normal bell rings once per prompt: a peer reply going quiet again stays silent', async ($, on) => {
+  const s = stubEngine(on)
+  const stopNone = { stop_hook_active: false, background_tasks: [], session_crons: [] }
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await $.prompt.submit({ text: 'hi', wait: false, origin: { kind: 'composer' } })
+  await $.turn.start(turn('t1'))
+  await s.look()
+  await $.classic.Stop(stopNone)
+  await $.turn.complete(done('t1'))
+  expect((await s.look()).state).toBe('awaiting')
+  expect(s.writes.filter(p => p === '/dev/ttys009').length).toBe(1)
+  await $.turn.start(turn('t2')) // a peer's reply, not the person
+  expect((await s.look()).state).toBe('working')
+  await $.classic.Stop(stopNone)
+  await $.turn.complete(done('t2'))
+  expect((await s.look()).state).toBe('awaiting')
+  expect(s.writes.filter(p => p === '/dev/ttys009').length).toBe(1)
+  await $.prompt.submit({ text: 'again', wait: false, origin: { kind: 'composer' } })
+  await $.turn.start(turn('t3'))
+  await s.look()
+  await $.classic.Stop(stopNone)
+  await $.turn.complete(done('t3'))
+  await s.look()
+  expect(s.writes.filter(p => p === '/dev/ttys009').length).toBe(2)
+})

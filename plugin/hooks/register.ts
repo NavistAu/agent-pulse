@@ -134,7 +134,9 @@ async function publishOnce($: EngineInterface) {
   const put = await run($, ['comb', 'put', '--global', key(session), JSON.stringify(rec), '--ttl', TTL])
   // A failed put (exit 2: daemon unreachable, or it refused the data) still rings below; the next heartbeat retries.
   if (!ok(put)) $.ui.log(`pulse: comb put failed: ${put?.stderr.trim() ?? 'did not run'}`, { to: 'debug' })
-  if (bell(prev, state)) await ringBell($).catch(() => {})
+  const b = bell(prev, state, L.belled)
+  if (b === 'normal') L.belled = true // saved with the next publish
+  if (b) await ringBell($).catch(() => {})
   if (reason !== toasted) await setToast($, reason)
 }
 

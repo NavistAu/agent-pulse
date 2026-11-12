@@ -18,6 +18,7 @@ export function turnStart(l: Lanes, agent: string, turn: string) {
   if (agent !== MAIN) return
   l.main = true
   l.stopped = false
+  delete l.peer
 }
 
 export function step(l: Lanes, agent: string, now: number) {
@@ -61,6 +62,9 @@ export function callStart(l: Lanes, id: string, agent: string, tool: string, inp
   const turn = l.turns[agent] ?? ''
   l.calls[id] = { tool, key: inputKey(input), agent, turn, startedAt: now }
   if (agent !== MAIN) return
+  // Only the turn's last call counts: work after the message means it did not end the turn to wait.
+  if (tool === 'SendMessage') l.peer = String(field(input, 'to') ?? 'a peer')
+  else delete l.peer
   if (tool === 'Agent') {
     if (field(input, 'run_in_background') === true) return // it shows up in Stop.background_tasks
     l.agents[id] = {
@@ -96,6 +100,7 @@ export function derive(l: Lanes, now: number): State {
   if (l.uncertain) return 'unsure'
   if (l.background.length) return 'background'
   if (l.crons.length) return 'sleeping'
+  if (l.peer) return 'waiting'
   return 'awaiting'
 }
 
@@ -152,12 +157,15 @@ export function ring(l: Lanes, reason: string, now: number) {
 
 export function personPrompted(l: Lanes) {
   delete l.blocked.ring
+  delete l.peer
+  delete l.belled
 }
 
-export function bell(prev: State | undefined, next: State): 'normal' | 'critical' | undefined {
+// `belled`: the normal bell already rang since the person's last prompt; it does not ring again.
+export function bell(prev: State | undefined, next: State, belled = false): 'normal' | 'critical' | undefined {
   if (prev === undefined || prev === next) return undefined
   if (next === 'blocked') return 'critical'
-  if (next === 'awaiting') return 'normal'
+  if (next === 'awaiting' && !belled) return 'normal'
   return undefined
 }
 
@@ -173,7 +181,7 @@ export function record(l: Lanes, m: Meta, now: number) {
     Object.entries(l.blocked).filter(([, c]) => c.visibleAt <= now).map(([id, c]) => [id, { reason: c.reason, at: c.visibleAt }]))
   return {
     ...m, title: l.title, state: derive(l, now), lastRequest: l.lastRequest,
-    main: l.main, compacting: l.compacting ?? 0, fg: l.fg, agents: l.agents, background: l.background,
+    main: l.main, compacting: l.compacting ?? 0, peer: l.peer ?? '', fg: l.fg, agents: l.agents, background: l.background,
     backgroundUncertain: l.uncertain, crons: l.crons, blocked: visible,
   }
 }

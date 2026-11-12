@@ -249,3 +249,20 @@ test('record carries the spec fields and only visible blockers', () => {
   expect(r.fg.u1).toMatchObject({ tool: 'AskUserQuestion' })
   expect('calls' in r).toBe(false)
 })
+
+test('a turn that ends on a SendMessage waits on the peer, without a bell; later work or a new turn clears it', () => {
+  const l = empty()
+  turnStart(l, MAIN, 't1')
+  callStart(l, 'c1', MAIN, 'SendMessage', { to: 'builder', message: 'go' }, 10)
+  callEnd(l, 'c1', {}, 11)
+  stop(l, [], [], 12)
+  turnEnd(l, MAIN, 't1')
+  expect(derive(l, 13)).toBe('waiting')
+  expect(record(l, { session: 's', cwd: '/', branch: '', tmux: null, since: 0, seq: 1, cacheTtl: 1 }, 13).peer).toBe('builder')
+  expect(bell('working', 'waiting')).toBeUndefined()
+  turnStart(l, MAIN, 't2') // the reply arrives
+  expect(l.peer).toBeUndefined()
+  callStart(l, 'c2', MAIN, 'SendMessage', { to: 'builder' }, 20)
+  callStart(l, 'c3', MAIN, 'Bash', { command: 'ls' }, 21)
+  expect(l.peer).toBeUndefined()
+})

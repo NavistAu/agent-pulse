@@ -92,7 +92,7 @@ export function callEnd(l: Lanes, id: string, result: unknown, now: number) {
 
 export function derive(l: Lanes, now: number): State {
   if (Object.values(l.blocked).some(c => c.visibleAt <= now)) return 'blocked'
-  if (l.main || Object.keys(l.fg).length || Object.keys(l.agents).length) return 'working'
+  if (l.main || l.compacting || Object.keys(l.fg).length || Object.keys(l.agents).length) return 'working'
   if (l.uncertain) return 'unsure'
   if (l.background.length) return 'background'
   if (l.crons.length) return 'sleeping'
@@ -173,7 +173,7 @@ export function record(l: Lanes, m: Meta, now: number) {
     Object.entries(l.blocked).filter(([, c]) => c.visibleAt <= now).map(([id, c]) => [id, { reason: c.reason, at: c.visibleAt }]))
   return {
     ...m, title: l.title, state: derive(l, now), lastRequest: l.lastRequest,
-    main: l.main, fg: l.fg, agents: l.agents, background: l.background,
+    main: l.main, compacting: l.compacting ?? 0, fg: l.fg, agents: l.agents, background: l.background,
     backgroundUncertain: l.uncertain, crons: l.crons, blocked: visible,
   }
 }

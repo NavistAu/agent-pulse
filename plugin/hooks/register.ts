@@ -193,6 +193,18 @@ export const register: Register = on => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
+  // shortcut: only the main conversation's blocking compactions; a precompute runs ahead unseen, and a
+  // subagent's compaction counts as that agent working. Show them too if they turn out to matter.
+  on('session.compact', async ($, e, next) => {
+    if (e.agentId || e.trigger === 'precompute') return next(e)
+    await change($, now => { L.compacting = now })
+    try {
+      return await next(e)
+    } finally {
+      await change($, () => { delete L.compacting })
+    }
+  }).catch(($, e, next) => next(e))
+
   on('tool.call', { tool: /^mcp__pulse__ring$/ }, async ($, e) => {
     await change($, now => ring(L, String((e as { reason?: unknown }).reason ?? 'urgent'), now))
     return { result: 'rung: this session shows blocked until the person\'s next prompt' }

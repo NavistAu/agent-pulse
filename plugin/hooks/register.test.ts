@@ -32,6 +32,7 @@ function stubEngine(on: On) {
   on('classic.ElicitationResult', () => ({}))
   on('tool.register', () => ({ value: { tool: 'mcp__pulse__ring' } }))
   on('tool.call', async () => { await held; return { result: {} } })
+  on('session.compact', async () => { await held; return { messages: [{ role: 'user', text: 'summary', toolUses: [] }] } as never })
   on('fs.write', ($, e) => { files[e.path] = e.text; writes.push(e.path); return { value: undefined } })
   on('fs.read', ($, e) => e.path in files ? { value: files[e.path]! } : { deny: 'missing' })
   on('process.run', async ($, e) => {
@@ -345,4 +346,17 @@ test('session.start leaves an unchanged pulse.tmux alone', async ($, on) => {
   await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true }) // a reload
   await s.clock.settle()
   expect(s.writes.filter(p => p === CONF).length).toBe(1)
+})
+
+test('a compaction shows the session working and compacting until it is done', async ($, on) => {
+  const s = stubEngine(on)
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: [], session_crons: [] })
+  expect((await s.look()).state).toBe('awaiting')
+  const release = s.hold()
+  const compact = $.session.compact({ trigger: 'manual', messages: [{ role: 'user', text: 'hi', toolUses: [] }] } as never)
+  expect(await s.look()).toMatchObject({ state: 'working', compacting: 1000 })
+  release()
+  await compact
+  expect(await s.look()).toMatchObject({ state: 'awaiting', compacting: 0 })
 })

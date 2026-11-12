@@ -22,6 +22,8 @@ export type Lanes = {
   blocked: Record<string, Cause>
   lastRequest: number // last main model request, epoch ms
   title: string
+  compacting?: number // when the main conversation's compaction began, epoch ms; absent when none runs
+
 }
 
 export type State = 'blocked' | 'working' | 'unsure' | 'background' | 'sleeping' | 'awaiting'

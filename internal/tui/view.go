@@ -32,8 +32,9 @@ const (
 	Faint      = "#585858" // rules and idle bars only, never text that must be read
 )
 
-// Window colours: each window gets one, by index, all 7:1 on Background.
-var windowColours = []string{"#5fd7ff", "#ffaf87", "#d7afff", "#87d7af", "#ffd75f", "#ff87d7", "#afd7ff", "#d7d787"}
+// Window colours: saturated, each window one by its index, all 7:1 on Background, and kept away
+// from the state colours (red, amber, green) so a window never reads as a state.
+var windowColours = []string{"#00d7ff", "#ff5fff", "#ffff5f", "#5fafff", "#00ffaf", "#af87ff", "#d7ff00", "#ff87d7"}
 
 func fg(c string) lipgloss.Style { return lipgloss.NewStyle().Foreground(lipgloss.Color(c)) }
 

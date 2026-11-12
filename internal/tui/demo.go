@@ -157,7 +157,7 @@ func (s *Sim) advance(ss *simSess, now time.Time, p func(float64) bool) {
 	switch {
 	case ss.sleeper, r.Compacting > 0:
 	case ss.inTurn && len(r.Blocked) == 0:
-		if len(r.Fg) == 0 && p(0.3) {
+		if len(r.Fg) == 0 && p(0.15) {
 			id, d := s.id(), s.between(3, 18)
 			if s.rng.IntN(12) == 0 {
 				d = s.between(190, 260) // a long call
@@ -165,7 +165,7 @@ func (s *Sim) advance(ss *simSess, now time.Time, p func(float64) bool) {
 			r.Fg = map[string]record.Fg{id: {Tool: "Bash", Command: simCmds[s.rng.IntN(len(simCmds))], StartedAt: now.UnixMilli()}}
 			ss.ends[id] = now.Add(d)
 		}
-		if len(r.Agents) < 3 && p(0.05) {
+		if len(r.Agents) < 2 && p(0.02) {
 			id, a := s.id(), simAgents[s.rng.IntN(len(simAgents))]
 			if r.Agents == nil {
 				r.Agents = map[string]record.Agent{}
@@ -173,12 +173,12 @@ func (s *Sim) advance(ss *simSess, now time.Time, p func(float64) bool) {
 			r.Agents[id] = record.Agent{Type: a[0], Description: a[1], StartedAt: now.UnixMilli()}
 			ss.ends[id] = now.Add(s.between(15, 70))
 		}
-		if len(r.Background) < 3 && p(0.02) {
+		if len(r.Background) < 2 && p(0.008) {
 			id, b := s.id(), simBg[s.rng.IntN(len(simBg))]
 			r.Background = append(r.Background, record.Bg{ID: id, Type: b[0], Description: b[1], FirstSeen: now.UnixMilli()})
 			ss.ends[id] = now.Add(s.between(40, 150))
 		}
-		if len(r.Fg) > 0 && p(0.02) {
+		if len(r.Fg) > 0 && p(0.01) {
 			for id, f := range r.Fg {
 				r.Blocked = map[string]record.Cause{id: {Reason: "permission: " + f.Tool + " " + f.Command, At: now.UnixMilli()}}
 			}
@@ -189,7 +189,7 @@ func (s *Sim) advance(ss *simSess, now time.Time, p func(float64) bool) {
 		if now.After(ss.turnEnd) && len(r.Fg) == 0 && len(r.Agents) == 0 {
 			ss.inTurn, r.Main = false, false
 			r.LastRequest, r.Since = now.UnixMilli(), now.UnixMilli()
-			ss.nextTurn = now.Add(s.between(25, 110))
+			ss.nextTurn = now.Add(s.between(45, 180))
 		}
 	case !ss.inTurn && now.After(ss.nextTurn):
 		s.startTurn(ss, now)

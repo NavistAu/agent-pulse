@@ -47,7 +47,7 @@ func newModel(socket string) *model {
 		folded: map[string]bool{}, open: map[string]int{}, now: time.Now(), w: 80, h: 24}
 }
 
-func tick() tea.Cmd { return tea.Tick(spin, func(t time.Time) tea.Msg { return tickMsg(t) }) }
+func tick() tea.Cmd { return tea.Tick(refresh, func(t time.Time) tea.Msg { return tickMsg(t) }) }
 
 func (m *model) Init() tea.Cmd { return tick() }
 

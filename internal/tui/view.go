@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -39,7 +38,7 @@ const (
 	staleAfter = 12 * time.Second // the mod renews every 5 s
 	longCall   = 3 * time.Minute
 	ghostFor   = 30 * time.Second // an ended session keeps its row this long
-	spin       = 200 * time.Millisecond
+	refresh    = time.Second // times count in seconds; nothing on screen moves faster
 )
 
 // Row is one Claude session and the pane it runs in (zero Pane when the pane is not on this server).
@@ -154,11 +153,13 @@ func stateCell(r Row, isStale bool, now time.Time) (string, string) {
 		return amber.Render("?"), amber.Render(s)
 	case "working":
 		if r.Rec.Compacting > 0 {
-			return amber.Render(badge.Spinner("main", now, spin)), amber.Render("compacting")
+			return amber.Render("●"), amber.Render("compacting")
 		}
-		return badge.Spinner("main", now, spin), s
+		return "●", s
 	case "background":
-		return badge.Spinner("bg", now, 2*spin), s
+		return dim.Render("∙"), dim.Render(s)
+	case "waiting":
+		return dim.Render("→"), dim.Render(s)
 	case "sleeping":
 		return dim.Render("☾"), dim.Render(s)
 	default:
@@ -166,24 +167,73 @@ func stateCell(r Row, isStale bool, now time.Time) (string, string) {
 	}
 }
 
-// laneCells is the fixed-width activity block: main, foreground, agents, background.
-func laneCells(rec record.Record, now time.Time) string {
-	cell := func(on bool, s string, w int) string {
-		if !on {
-			return fit(dim.Render("·"), w)
-		}
-		return fit(s, w)
+// needsYou is whether a session is waiting on the person.
+func needsYou(r Row, isStale bool) bool {
+	s := r.Rec.State
+	return r.Ended.IsZero() && !isStale && (s == "blocked" || s == "awaiting" || s == "unsure")
+}
+
+// doing says in words what a session is doing, or why it waits: the most telling thing first, then
+// a count of the rest.
+func doing(r Row, isStale bool, seen Seen, now time.Time) string {
+	rec := r.Rec
+	switch {
+	case !r.Ended.IsZero():
+		return dim.Render("ended")
+	case isStale:
+		return amber.Render("no heartbeat for " + dur(now.Sub(seen.At)) + ": hung or gone")
 	}
-	n := func(glyph string, k int) string {
-		if k > 1 {
-			return glyph + strconv.Itoa(k)
+	var head string
+	switch {
+	case len(rec.Blocked) > 0:
+		b := rec.Blocked[sortedKeys(rec.Blocked)[0]]
+		head = red.Bold(true).Render("asks: " + b.Reason)
+	case rec.State == "awaiting":
+		head = green.Bold(true).Render("done · your turn")
+	case rec.State == "unsure":
+		head = amber.Bold(true).Render("stopped without saying it was done · check it")
+	case rec.Compacting > 0:
+		head = amber.Render("compacting the conversation")
+	case len(rec.Fg) > 0:
+		f := rec.Fg[byStart(rec.Fg, func(f record.Fg) int64 { return f.StartedAt })[0]]
+		head = f.Tool
+		if f.Command != "" {
+			head += ": " + f.Command
 		}
-		return glyph
+		if age(f.StartedAt, now) > longCall {
+			head = amber.Render(head + " (" + dur(age(f.StartedAt, now)) + ")")
+		}
+	case len(rec.Agents) > 0:
+		a := rec.Agents[byStart(rec.Agents, func(a record.Agent) int64 { return a.StartedAt })[0]]
+		head = "subagent: " + a.Description
+	case rec.Main:
+		head = "thinking"
+	case rec.State == "waiting":
+		head = dim.Render("waiting on " + rec.Peer)
+	case len(rec.Background) > 0:
+		head = dim.Render("background: " + rec.Background[0].Description)
+	case rec.State == "sleeping":
+		head = dim.Render("asleep")
+		if d, ok := badge.NextWake(rec.Crons, now); ok {
+			head = dim.Render("asleep · wakes in " + dur(d))
+		}
 	}
-	return cell(rec.Main || rec.Compacting > 0, badge.Spinner("main", now, spin), 2) +
-		cell(len(rec.Fg) > 0, n(badge.Spinner("fg", now, spin), len(rec.Fg)), 4) +
-		cell(len(rec.Agents) > 0, n(badge.Spinner("agent", now, spin), len(rec.Agents)), 4) +
-		cell(len(rec.Background) > 0, badge.Spinner("bg", now, 2*spin)+strconv.Itoa(len(rec.Background)), 4)
+	var more []string
+	if n := len(rec.Fg) - 1; n > 0 && head != "" && len(rec.Blocked) == 0 {
+		more = append(more, "+"+strconv.Itoa(n)+" tools")
+	}
+	if n := len(rec.Agents); n > 0 && (len(rec.Fg) > 0 || len(rec.Blocked) > 0) {
+		more = append(more, strconv.Itoa(n)+" subagents")
+	} else if n > 1 {
+		more = append(more, "+"+strconv.Itoa(n-1)+" subagents")
+	}
+	if n := len(rec.Background); n > 0 && !(rec.State == "background" && n == 1) {
+		more = append(more, strconv.Itoa(n)+" background")
+	}
+	if len(more) > 0 {
+		head += dim.Render("  · " + strings.Join(more, " · "))
+	}
+	return head
 }
 
 // meter is the prompt cache's remaining life as five cells, amber from 80 % used, red once expired.
@@ -205,7 +255,7 @@ func meter(rec record.Record, now time.Time) string {
 }
 
 // stateOrder is urgency order, used for roll-ups and for "next needing you".
-var stateOrder = []string{"blocked", "awaiting", "unsure", "working", "background", "sleeping"}
+var stateOrder = []string{"blocked", "awaiting", "unsure", "working", "waiting", "background", "sleeping"}
 
 func counts(rows []Row, now time.Time) string {
 	n := map[string]int{}
@@ -241,9 +291,9 @@ func lanes(rec record.Record, now time.Time) []lane {
 		out = append(out, lane{"waiting on you", "!", b.Reason, dur(age(b.At, now)), red})
 	}
 	if rec.Compacting > 0 {
-		out = append(out, lane{"main", badge.Spinner("main", now, spin), "compacting the conversation", dur(age(rec.Compacting, now)), amber})
+		out = append(out, lane{"main", "model", "compacting the conversation", dur(age(rec.Compacting, now)), amber})
 	} else if rec.Main {
-		out = append(out, lane{"main", badge.Spinner("main", now, spin), "thinking", "", plain})
+		out = append(out, lane{"main", "model", "thinking", "", plain})
 	}
 	for _, id := range byStart(rec.Fg, func(f record.Fg) int64 { return f.StartedAt }) {
 		f := rec.Fg[id]
@@ -415,10 +465,13 @@ func line(it item, selected bool, seen map[string]Seen, now time.Time, w int) st
 	}
 	r := it.rows[0]
 	isStale := stale(r, seen, now)
-	glyph, word := stateCell(r, isStale, now)
+	glyph, _ := stateCell(r, isStale, now)
 	name := Name(r)
-	if selected {
+	switch {
+	case needsYou(r, isStale):
 		name = bold.Render(name)
+	case r.Rec.State != "working" || isStale:
+		name = dim.Render(name)
 	}
 	since := ""
 	if r.Rec.Since > 0 {
@@ -431,95 +484,17 @@ func line(it item, selected bool, seen map[string]Seen, now time.Time, w int) st
 	if r.Rec.Branch != "" {
 		where += " · " + r.Rec.Branch
 	}
-	lc, mt := laneCells(r.Rec, now), meter(r.Rec, now)
+	mt := meter(r.Rec, now)
 	if isStale || !r.Ended.IsZero() { // its last record no longer says what it is doing
-		lc, mt = laneCells(record.Record{}, now), meter(record.Record{}, now)
+		mt = meter(record.Record{}, now)
 	}
-	cells := mark + indent + glyph + " " + fit(name, 14) + " " + lc + " " +
-		fit(word, 10) + right(since, 5) + "  " + mt + "  "
-	return fit(cells+dim.Render(where), w)
+	tail := right(dim.Render(since), 5) + "  " + mt
+	if w >= 100 {
+		tail += "  " + fit(dim.Render(where), 22)
+	}
+	head := mark + indent + glyph + " " + fit(name, 14) + "  "
+	return fit(head+doing(r, isStale, seen[r.Rec.Session], now), w-ansi.StringWidth(tail)-2) + "  " + tail
 }
-
-// inspect is the right-hand panel's lines for the selected item.
-func inspect(it *item, seen map[string]Seen, now time.Time, w int) (string, []string) {
-	if it == nil {
-		return "nothing selected", nil
-	}
-	if it.kind == kGroup || it.kind == kWindow {
-		var out []string
-		out = append(out, counts(it.rows, now), "")
-		out = append(out, bold.Render("needs you"))
-		found := false
-		for _, r := range it.rows {
-			if r.Ended.IsZero() && (r.Rec.State == "blocked" || r.Rec.State == "awaiting" || r.Rec.State == "unsure") {
-				g, word := stateCell(r, false, now)
-				out = append(out, fit("  "+g+" "+fit(Name(r), 16)+" "+word, w-7)+" "+right(dur(age(r.Rec.Since, now)), 6))
-				found = true
-			}
-		}
-		if !found {
-			out = append(out, dim.Render("  —"))
-		}
-		label := it.label
-		if label == "" {
-			label = "elsewhere"
-		}
-		return label, out
-	}
-	r := it.rows[0]
-	rec := r.Rec
-	isStale := stale(r, seen, now)
-	_, word := stateCell(r, isStale, now)
-	head := word + " " + dim.Render(dur(age(rec.Since, now)))
-	if !r.Ended.IsZero() {
-		head = dim.Render("ended " + dur(now.Sub(r.Ended)) + " ago · last seen " + rec.State)
-	}
-	where := strings.Replace(rec.Cwd, homeDir, "~", 1)
-	if rec.Branch != "" {
-		where += " · " + rec.Branch
-	}
-	id := rec.Session
-	if len(id) > 8 {
-		id = id[:8]
-	}
-	cache := dim.Render("cache —")
-	if rec.LastRequest > 0 && rec.CacheTTL > 0 {
-		used := age(rec.LastRequest, now)
-		left := time.Duration(rec.CacheTTL)*time.Millisecond - used
-		tail := dur(left) + " left"
-		if left <= 0 {
-			tail = red.Render("expired")
-		}
-		cache = "cache " + meter(rec, now) + "  " + dim.Render("last call "+dur(used)+" ago · ") + tail
-	}
-	out := []string{head, dim.Render(where + " · " + rec.Tmux.Pane + " · " + id), cache}
-	if isStale {
-		out = append(out, amber.Render("no heartbeat for "+dur(now.Sub(seen[rec.Session].At))+": hung or gone"))
-	}
-	ls := lanes(rec, now)
-	for _, sec := range sections {
-		out = append(out, "")
-		h := bold.Render(sec)
-		if sec == "waiting on you" && len(rec.Blocked) > 0 {
-			h = red.Bold(true).Render(sec)
-		}
-		out = append(out, h)
-		n := 0
-		for _, l := range ls {
-			if l.section != sec {
-				continue
-			}
-			n++
-			out = append(out, fit("  "+fit(l.label, 10)+" "+l.style.Render(l.text), w-7)+" "+right(l.style.Render(l.right), 6))
-		}
-		if n == 0 {
-			out = append(out, dim.Render("  —"))
-		}
-	}
-	return Name(r), out
-}
-
-var homeDir, _ = os.UserHomeDir()
 
 // box frames lines in a w×h border with a title; extra lines are cut, the last shown as "…".
 func box(title string, lines []string, w, h int) []string {
@@ -556,17 +531,7 @@ type View struct {
 }
 
 // TableHeight is how many item lines fit in the table at this size.
-func TableHeight(w, h int) int {
-	if w >= wide {
-		return max(1, h-4)
-	}
-	return max(1, h-4-inspectorRows)
-}
-
-const (
-	wide          = 120 // from this width the inspector sits beside the table
-	inspectorRows = 14
-)
+func TableHeight(w, h int) int { return max(1, h-4) }
 
 // Render draws the whole screen.
 func Render(v View) string {
@@ -575,39 +540,19 @@ func Render(v View) string {
 	stat := dim.Render(v.Status + " · " + v.Now.Format("15:04:05") + " ")
 	lines := []string{fit(head, w-ansi.StringWidth(stat)) + stat}
 
-	tw := w
-	if w >= wide {
-		tw = w * 3 / 5
-	}
 	th := TableHeight(w, h) + 2
 	var tl []string
 	if len(v.Items) == 0 {
 		tl = []string{dim.Render("no Claude sessions on this tmux server")}
 	}
 	for i := v.Offset; i < len(v.Items) && i < v.Offset+th-2; i++ {
-		tl = append(tl, line(v.Items[i], i == v.Sel, v.Seen, v.Now, tw-4))
+		tl = append(tl, line(v.Items[i], i == v.Sel, v.Seen, v.Now, w-4))
 	}
-	table := box(fmt.Sprintf("sessions %d", len(v.AllRows)), tl, tw, th)
-
-	var sel *item
-	if v.Sel >= 0 && v.Sel < len(v.Items) {
-		sel = &v.Items[v.Sel]
-	}
-	if w >= wide {
-		title, il := inspect(sel, v.Seen, v.Now, w-tw-4)
-		insp := box(title, il, w-tw, th)
-		for i := range table {
-			lines = append(lines, table[i]+insp[i])
-		}
-	} else {
-		title, il := inspect(sel, v.Seen, v.Now, w-4)
-		lines = append(lines, table...)
-		lines = append(lines, box(title, il, w, inspectorRows)...)
-	}
+	lines = append(lines, box(fmt.Sprintf("sessions %d", len(v.AllRows)), tl, w, th)...)
 
 	keys := "↑↓ move  ←→ fold  enter jump  n next needing you  q quit"
-	if sel != nil && sel.kind == kSession {
-		keys = "↑↓ move  → lanes  ← close  enter jump  n next needing you  q quit"
+	if v.Sel >= 0 && v.Sel < len(v.Items) && v.Items[v.Sel].kind == kSession {
+		keys = "↑↓ move  → open  ← close  enter jump  n next needing you  q quit"
 	}
 	foot := dim.Render(" " + keys)
 	if v.Note != "" {

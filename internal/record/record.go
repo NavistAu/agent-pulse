@@ -60,6 +60,7 @@ type Record struct {
 	Seq                 int64            `json:"seq"`
 	Main                bool             `json:"main"`
 	Compacting          int64            `json:"compacting"` // when a compaction began; 0 when none runs
+	Peer                string           `json:"peer"`       // in state waiting: the agent or session it messaged
 	Fg                 map[string]Fg    `json:"fg"`
 	Agents              map[string]Agent `json:"agents"`
 	Background          []Bg             `json:"background"`

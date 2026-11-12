@@ -56,12 +56,10 @@ func TestRenderTableAndInspector(t *testing.T) {
 	for _, want := range []string{
 		"pulse", "comb live", "sessions 3",
 		"alpha", "1 edit", "main", "2 pulse test", "elsewhere",
-		"scratchpad", "blocked", "stale",
-		"waiting on you", "permission: Bash",
-		"foreground", "ping -c 30 127.0.0.1", "4m00",
-		"background", "sleep 40",
-		"wakeups", "*/5 * * * *",
-		"cache ▰▰▰▰▱", "last call 1m00 ago",
+		"scratchpad", "asks: permission: Bash", "no heartbeat for 20s: hung or gone",
+		"ping -c 30 127.0.0.1", "4m00",
+		"sleep 40",
+		"*/5 * * * *",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in\n%s", want, out)
@@ -81,9 +79,9 @@ func TestDemoKeepsTheLayoutFixed(t *testing.T) {
 		m := newModel("demo")
 		m.demo = NewSim(t0)
 		m.w, m.h = size[0], size[1]
-		for s := range 1500 { // five simulated minutes
-			m.Update(tickMsg(t0.Add(time.Duration(s) * spin)))
-			if s%50 == 0 {
+		for s := range 600 { // ten simulated minutes
+			m.Update(tickMsg(t0.Add(time.Duration(s) * refresh)))
+			if s%10 == 0 {
 				m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
 				m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 			}

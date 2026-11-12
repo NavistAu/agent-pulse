@@ -23,12 +23,6 @@ func frame(f []rune, now time.Time, period time.Duration) string {
 	return string(f[(now.UnixMilli()/period.Milliseconds())%int64(len(f))])
 }
 
-// Spinner is a lane's frame at now, advancing every period ("main", "fg", "agent" or "bg").
-func Spinner(lane string, now time.Time, period time.Duration) string {
-	f := map[string][]rune{"main": mainFrames, "fg": fgFrames, "agent": agentFrames, "bg": bgFrames}[lane]
-	return frame(f, now, period)
-}
-
 func counted(glyph string, n int) string {
 	if n > 1 {
 		return glyph + strconv.Itoa(n)

@@ -175,3 +175,25 @@ func TestASessionSpinsWhileAnyOfItsOwnWorkRuns(t *testing.T) {
 		t.Fatal("subagents and shells spin; a finished session does not")
 	}
 }
+
+func TestEveryLayoutKeepsThreeLinesAtWidth(t *testing.T) {
+	defer func() { Layout = 0 }()
+	a := row("blocked", func(r *record.Record) {
+		r.Blocked = map[string]record.Cause{"x": {Reason: "permission: Bash"}}
+		r.Context = &record.Context{Tokens: 400_000, Window: 1_000_000}
+		r.Subagents = map[string]record.Sub{"1": {Model: "claude-sonnet-5-5"}}
+	})
+	for Layout = range Layouts {
+		for _, w := range []int{30, 40, 60} {
+			lines := List([]Row{a}, map[string]Seen{"s": {Seq: 1, At: t0}}, t0, "s", w)
+			if len(lines) != 4 {
+				t.Fatalf("%s: %d lines", Layouts[Layout], len(lines))
+			}
+			for _, l := range lines {
+				if got := ansi.StringWidth(l.Text); got != w {
+					t.Fatalf("%s at %d: width %d: %q", Layouts[Layout], w, got, ansi.Strip(l.Text))
+				}
+			}
+		}
+	}
+}

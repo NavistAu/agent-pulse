@@ -270,6 +270,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.move(-1)
 		case "down", "j":
 			m.move(1)
+		case "v":
+			Layout = (Layout + 1) % len(Layouts)
+			m.say("layout: " + Layouts[Layout])
 		case "n", "tab":
 			m.next()
 		case "enter":
@@ -306,6 +309,7 @@ func (m *model) Render() string {
 
 	ih := inspectHeight(h)
 	room := h - chromeTop - ih - 1
+	BurnOf = m.burn
 	m.lines = List(rows, m.seen, m.now, m.sel, w)
 	if len(rows) == 0 {
 		m.lines = []Line{{Text: dim.Render(" no Claude sessions on this tmux server")}}
@@ -353,7 +357,7 @@ func (m *model) Render() string {
 		out = append(out, fit(s, w))
 	}
 
-	foot := dim.Render(" ↑↓ select  ⏎ go  n needs you  1-9 window  q quit")
+	foot := dim.Render(" ↑↓ select  ⏎ go  n needs you  v layout  q quit")
 	if m.note != "" {
 		foot = " " + amber.Render(m.note)
 	}

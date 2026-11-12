@@ -363,6 +363,9 @@ func nameWidth(w int) int { return w - colLead - 1 - colState - colFor - colCtx 
 
 // Header labels the columns of the agent lines.
 func Header(w int) string {
+	if Layout != 0 {
+		return dim.Render(fit("   #", colLead) + fit("agent", w-colLead-1-colState-colFor) + " " + fit("state", colState) + right("for", colFor))
+	}
 	return dim.Render(fit("   #", colLead) + fit("agent", nameWidth(w)) + " " + fit("state", colState) +
 		right("for", colFor) + right("ctx", colCtx) + right("cache", colCache))
 }
@@ -489,6 +492,9 @@ func agentLines(r Row, last bool, bar string, idle bool, seen map[string]Seen, n
 	lead := bar + branchStyle.Render(branch) + idxStyle.Render(right(idx, 2)) + " "
 	rest := fit(nameStyle.Render(Name(r)), nameWidth(w)) + " " + fit(st.Style.Render(glyph+" "+st.Word), colState) +
 		right(dim.Render(since), colFor) + right(ctx, colCtx) + right(cache, colCache)
+	if Layout != 0 {
+		return layoutLines(r, st, lead, nameStyle.Render(Name(r)), st.Style.Render(glyph+" "+st.Word), since, bar, stem, now, w)
+	}
 	if r.Ended.IsZero() {
 		rest = gauges(rest, rec, st, now)
 	}

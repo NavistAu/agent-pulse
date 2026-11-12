@@ -158,3 +158,13 @@ func TestTextKeepsAAAOnTheContextTint(t *testing.T) {
 		}
 	}
 }
+
+func TestASessionSpinsWhileAnyOfItsOwnWorkRuns(t *testing.T) {
+	seen := map[string]Seen{"s": {Seq: 1, At: t0}}
+	subs := row("background", func(r *record.Record) { r.Subagents = map[string]record.Sub{"a": {}} })
+	shell := row("background", func(r *record.Record) { r.Background = []record.Bg{{Type: "shell"}} })
+	done := row("awaiting", nil)
+	if Classify(subs, seen, t0).Spin == nil || Classify(shell, seen, t0).Spin == nil || Classify(done, seen, t0).Spin != nil {
+		t.Fatal("subagents and shells spin; a finished session does not")
+	}
+}

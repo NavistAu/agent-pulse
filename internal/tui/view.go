@@ -155,7 +155,7 @@ type Status struct {
 	Word   string // five cells at most
 	Glyph  string // what stands for it when it does not move
 	Style  lipgloss.Style
-	Spin   bool   // it is visibly doing something: the one spinner the row may have
+	Spin   []rune // frames of the one spinner the row may have, while work of its own runs; nil when none
 	Needs  bool   // the person should act
 	Idle   bool   // nothing to see: done and out of cache, or ended
 	Detail string // the sentence the inspection pane leads with
@@ -210,22 +210,24 @@ func Classify(r Row, seen map[string]Seen, now time.Time) Status {
 			}
 		}
 		if len(other) > 0 {
-			return cold(waits("waits on "+strings.Join(other, ", "), since), rec, left, hasCache)
+			w := waits("waits on "+strings.Join(other, ", "), since)
+			w.Spin = shellFrames
+			return cold(w, rec, left, hasCache)
 		}
-		return cold(Status{Word: "subs", Glyph: "◌", Style: text, Detail: "main idle while its subagents run"}, rec, left, hasCache)
+		return cold(Status{Word: "subs", Glyph: "◌", Style: text, Spin: agentFrames, Detail: "main idle while its subagents run"}, rec, left, hasCache)
 	case "working":
 		switch {
 		case rec.Compacting > 0:
-			return Status{Word: "cmpct", Style: amber, Spin: true, Detail: "compacting the conversation"}
+			return Status{Word: "cmpct", Style: amber, Spin: mainFrames, Detail: "compacting the conversation"}
 		case len(rec.Fg) > 0:
 			oldest := rec.Fg[byStart(rec.Fg, func(f record.Fg) int64 { return f.StartedAt })[0]]
 			if d := age(oldest.StartedAt, now); d > longCall {
-				return Status{Word: "stuck", Style: amber.Bold(true), Spin: true, Needs: true,
+				return Status{Word: "stuck", Style: amber.Bold(true), Spin: mainFrames, Needs: true,
 					Detail: oldest.Tool + " running " + dur(d)}
 			}
-			return Status{Word: "tools", Style: text, Spin: true, Detail: "running tools"}
+			return Status{Word: "tools", Style: text, Spin: mainFrames, Detail: "running tools"}
 		}
-		return Status{Word: "think", Style: text, Spin: true, Detail: "thinking"}
+		return Status{Word: "think", Style: text, Spin: mainFrames, Detail: "thinking"}
 	}
 	return Status{Word: rec.State, Glyph: " ", Style: dim, Detail: rec.State}
 }
@@ -240,7 +242,7 @@ func cold(s Status, rec record.Record, left time.Duration, hasCache bool) Status
 	if c := rec.Context; c != nil && c.Tokens > 0 {
 		d += ", its return re-caches " + kTokens(c.Tokens) + " tokens"
 	}
-	return Status{Word: "miss", Glyph: "❄", Style: red.Bold(true), Needs: true, Detail: d}
+	return Status{Word: "miss", Glyph: "❄", Style: red.Bold(true), Needs: true, Spin: s.Spin, Detail: d}
 }
 
 // waits is an unbounded wait: amber, and wanting a look once it is old.
@@ -252,10 +254,15 @@ func waits(detail string, d time.Duration) Status {
 	return s
 }
 
-var spinFrames = []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
+// One spinner per agent, its kind telling who works: the main loop, its subagents, or its shells.
+var (
+	mainFrames  = []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
+	agentFrames = []rune("⣾⣽⣻⢿⡿⣟⣯⣷")
+	shellFrames = []rune("◐◓◑◒")
+)
 
-func spinner(now time.Time) string {
-	return string(spinFrames[(now.UnixMilli()/100)%int64(len(spinFrames))])
+func spinner(f []rune, now time.Time) string {
+	return string(f[(now.UnixMilli()/100)%int64(len(f))])
 }
 
 func sortedKeys[V any](m map[string]V) []string {
@@ -419,8 +426,8 @@ func agentLines(r Row, last bool, bar string, idle bool, seen map[string]Seen, n
 		idxStyle = current.Bold(true)
 	}
 	glyph := st.Glyph
-	if st.Spin {
-		glyph = spinner(now)
+	if st.Spin != nil {
+		glyph = spinner(st.Spin, now)
 	}
 	nameStyle := text
 	switch {
@@ -655,7 +662,7 @@ func Headline(rows []Row, seen map[string]Seen, now time.Time) string {
 			done++
 		case st.Needs:
 			look++
-		case st.Spin || st.Word == "subs":
+		case st.Spin != nil:
 			busy++
 		}
 	}

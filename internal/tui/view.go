@@ -185,7 +185,7 @@ func Classify(r Row, seen map[string]Seen, now time.Time) Status {
 	case "unsure":
 		return Status{Word: "check", Glyph: "?", Style: amber, Needs: true, Detail: "stopped without saying it was done"}
 	case "awaiting":
-		if hasCache && left > 0 {
+		if !hasCache || left > 0 { // no reading yet (just loaded): not known to be cold
 			return Status{Word: "done", Glyph: "◆", Style: green.Bold(true), Needs: true, Detail: "done · your turn"}
 		}
 		return Status{Word: "idle", Glyph: "◇", Style: dim, Idle: true, Detail: "idle · cache cold"}

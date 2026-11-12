@@ -1,0 +1,4 @@
+#!/bin/sh
+# Sessions load plugin/ from this checkout (CLAUDE_CODE_PLUGIN_DIRS) and reload it on change;
+# rebuild the binary beside it so the TUI and tab badge match what was merged.
+mise run build >/dev/null 2>&1 || echo "pulse: build failed after merge" >&2

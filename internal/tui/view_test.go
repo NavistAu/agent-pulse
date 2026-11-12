@@ -38,11 +38,15 @@ func TestClassify(t *testing.T) {
 		{"idle", row("awaiting", func(r *record.Record) { r.LastRequest = ago(6 * time.Minute) })},
 		{"think", row("working", func(r *record.Record) { r.Main = true })},
 		{"tools", row("working", func(r *record.Record) { r.Fg = map[string]record.Fg{"c": {Tool: "Bash", StartedAt: ago(time.Minute)}} })},
-		{"stuck", row("working", func(r *record.Record) { r.Fg = map[string]record.Fg{"c": {Tool: "Bash", StartedAt: ago(5 * time.Minute)}} })},
+		{"stuck", row("working", func(r *record.Record) {
+			r.Fg = map[string]record.Fg{"c": {Tool: "Bash", StartedAt: ago(5 * time.Minute)}}
+		})},
 		{"cmpct", row("working", func(r *record.Record) { r.Compacting = ago(time.Second) })},
 		{"subs", row("background", func(r *record.Record) { r.Subagents = map[string]record.Sub{"a": {Type: "Explore"}} })},
 		{"waits", row("background", func(r *record.Record) { r.Background = []record.Bg{{Type: "shell"}} })},
 		{"peer", row("waiting", nil)},
+		{"miss", row("background", func(r *record.Record) { r.Subagents = map[string]record.Sub{"a": {}}; r.LastRequest = ago(time.Hour) })},
+		{"miss", row("background", func(r *record.Record) { r.Background = []record.Bg{{Type: "shell"}}; r.LastRequest = ago(time.Hour) })},
 		// a wakeup due before the cache expires is a safe loop; one after it is a wait
 		{"loop", row("sleeping", func(r *record.Record) { r.LastRequest = ago(0); r.Crons = []record.Cron{{Schedule: "* * * * *"}} })},
 		{"waits", row("sleeping", func(r *record.Record) { r.Crons = []record.Cron{{Schedule: "0 0 1 1 *"}} })},

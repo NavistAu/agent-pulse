@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { bell, callEnd, callStart, derive, failure, subagentStart, subagentStop, task as taskEvent, elicitation, elicitationDone, empty, MAIN, permissionAsked, permissionDenied, personPrompted, record, ring, step, stop, turnEnd, turnStart } from './lanes'
+import { bell, keepaliveDue, keepaliveSent, callEnd, callStart, derive, failure, subagentStart, subagentStop, task as taskEvent, elicitation, elicitationDone, empty, MAIN, permissionAsked, permissionDenied, personPrompted, record, ring, step, stop, turnEnd, turnStart } from './lanes'
 
 test('a main turn is working, and ends unsure without a Stop', () => {
   const l = empty()
@@ -298,4 +298,26 @@ test('the task list counts created and completed tasks', () => {
   const l = empty()
   taskEvent(l, false); taskEvent(l, false); taskEvent(l, true)
   expect(l.tasks).toEqual({ created: 2, completed: 1 })
+})
+
+test('a keepalive is due once per cache lifetime while the session waits on its own work, for up to four hours', () => {
+  const H = 3_600_000, M = 60_000
+  const l = empty()
+  expect(keepaliveDue(l, 'background', H, 1)).toBe(false) // no request yet: no cache to keep
+  l.lastRequest = 1000
+  expect(keepaliveDue(l, 'background', H, 1000 + 30 * M)).toBe(false) // half an hour left
+  expect(keepaliveDue(l, 'background', H, 1000 + 56 * M)).toBe(true) // four minutes left
+  expect(keepaliveDue(l, 'awaiting', H, 1000 + 56 * M)).toBe(false) // the person's turn: not ours to keep
+  expect(keepaliveDue(l, 'background', H, 1000 + 61 * M)).toBe(false) // already cold
+  for (let k = 1; k <= 4; k++) {
+    keepaliveSent(l, l.lastRequest + 56 * M)
+    expect(keepaliveDue(l, 'background', H, l.lastRequest + 57 * M)).toBe(false) // sent; its turn has not run
+    l.lastRequest += 57 * M // the keepalive turn ran
+    expect(keepaliveDue(l, 'background', H, l.lastRequest + 56 * M)).toBe(k < 4) // four hours' worth, then let it go
+  }
+  personPrompted(l)
+  expect(keepaliveDue(l, 'background', H, l.lastRequest + 56 * M)).toBe(true)
+  const f = empty()
+  f.lastRequest = 1000
+  expect(keepaliveDue(f, 'waiting', 5 * M, 1000 + 4.5 * M)).toBe(true) // a 5-minute cache: its last minute
 })

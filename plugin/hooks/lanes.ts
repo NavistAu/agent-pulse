@@ -119,6 +119,25 @@ export function task(l: Lanes, done: boolean) {
   else t.created++
 }
 
+export const KEEP_BEFORE = 5 * 60_000 // send a keepalive when the cache has this long left
+export const KEEP_FOR = 4 * 60 * 60_000 // and stop keeping it warm once the wait is this old
+
+// A keepalive is due when the main loop waits on its own unbounded work (background shells,
+// monitors or subagents, or a peer's reply) and its cache is about to expire: once per cache
+// lifetime (lastRequest moves when the keepalive turn runs), and for KEEP_FOR at most, counted in
+// keepalives since the person's last prompt (a keepalive turn restarts the state's own `since`).
+export function keepaliveDue(l: Lanes, state: State, ttl: number, now: number): boolean {
+  if (state !== 'background' && state !== 'waiting') return false
+  if (!l.lastRequest || (l.keepalive?.count ?? 0) >= Math.max(1, Math.floor(KEEP_FOR / ttl))) return false
+  const left = l.lastRequest + ttl - now
+  if (left <= 0 || left > Math.min(KEEP_BEFORE, ttl / 5)) return false
+  return !l.keepalive || l.keepalive.at < l.lastRequest
+}
+
+export function keepaliveSent(l: Lanes, now: number) {
+  l.keepalive = { count: (l.keepalive?.count ?? 0) + 1, at: now }
+}
+
 export function derive(l: Lanes, now: number): State {
   if (Object.values(l.blocked).some(c => c.visibleAt <= now)) return 'blocked'
   if (l.main || l.compacting || Object.keys(l.fg).length || Object.keys(l.agents).length) return 'working'
@@ -185,6 +204,7 @@ export function personPrompted(l: Lanes) {
   delete l.blocked.ring
   delete l.peer
   delete l.belled
+  delete l.keepalive
 }
 
 // `belled`: the normal bell already rang since the person's last prompt; it does not ring again.
@@ -210,7 +230,7 @@ export function record(l: Lanes, m: Meta, now: number) {
   return {
     ...m, title: l.title, state: derive(l, now), lastRequest: l.lastRequest,
     main: l.main, compacting: l.compacting ?? 0, peer: l.peer ?? '', failed: l.failed ?? '',
-    subagents: l.subagents ?? {}, tasks: l.tasks ?? { created: 0, completed: 0 }, fg: l.fg, agents: l.agents, background: l.background,
+    subagents: l.subagents ?? {}, keepalives: l.keepalive?.count ?? 0, tasks: l.tasks ?? { created: 0, completed: 0 }, fg: l.fg, agents: l.agents, background: l.background,
     backgroundUncertain: l.uncertain, crons: l.crons, blocked: visible,
   }
 }

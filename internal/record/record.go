@@ -82,12 +82,13 @@ type Record struct {
 	Failed              string           `json:"failed"`     // in state failed: the API error
 	Subagents           map[string]Sub   `json:"subagents"`  // every running subagent, by agent id
 	Tasks               Tasks            `json:"tasks"`
-	StartedAt           int64            `json:"startedAt"` // when the session began (its first launch, if resumed)
+	Keepalives          int              `json:"keepalives"` // keepalive turns pulse sent since the person's last prompt
+	StartedAt           int64            `json:"startedAt"`  // when the session began (its first launch, if resumed)
 	Context             *Context         `json:"context"`
 	Cost                float64          `json:"cost"` // USD so far
 	Version             string           `json:"version"`
 	Model               string           `json:"model"`
-	Fg                 map[string]Fg    `json:"fg"`
+	Fg                  map[string]Fg    `json:"fg"`
 	Agents              map[string]Agent `json:"agents"`
 	Background          []Bg             `json:"background"`
 	BackgroundUncertain bool             `json:"backgroundUncertain"`

@@ -191,7 +191,7 @@ func Classify(r Row, seen map[string]Seen, now time.Time) Status {
 		}
 		return Status{Word: "idle", Glyph: "◇", Style: dim, Idle: true, Detail: "idle · cache cold"}
 	case "waiting":
-		return Status{Word: "peer", Glyph: "⇄", Style: dim, Detail: "waiting on " + rec.Peer}
+		return cold(Status{Word: "peer", Glyph: "⇄", Style: dim, Detail: "waiting on " + rec.Peer}, rec, left, hasCache)
 	case "sleeping":
 		d, ok := badge.NextWake(rec.Crons, now)
 		if ok && hasCache && d < left {
@@ -201,7 +201,7 @@ func Classify(r Row, seen map[string]Seen, now time.Time) Status {
 		if ok {
 			detail = "waits for a wakeup in " + dur(d) + ", after the cache expires"
 		}
-		return waits(detail, since)
+		return cold(waits(detail, since), rec, left, hasCache)
 	case "background":
 		var other []string
 		for _, b := range rec.Background {
@@ -210,9 +210,9 @@ func Classify(r Row, seen map[string]Seen, now time.Time) Status {
 			}
 		}
 		if len(other) > 0 {
-			return waits("waits on "+strings.Join(other, ", "), since)
+			return cold(waits("waits on "+strings.Join(other, ", "), since), rec, left, hasCache)
 		}
-		return Status{Word: "subs", Glyph: "◌", Style: text, Detail: "main idle while its subagents run"}
+		return cold(Status{Word: "subs", Glyph: "◌", Style: text, Detail: "main idle while its subagents run"}, rec, left, hasCache)
 	case "working":
 		switch {
 		case rec.Compacting > 0:
@@ -228,6 +228,19 @@ func Classify(r Row, seen map[string]Seen, now time.Time) Status {
 		return Status{Word: "think", Style: text, Spin: true, Detail: "thinking"}
 	}
 	return Status{Word: rec.State, Glyph: " ", Style: dim, Detail: rec.State}
+}
+
+// cold turns a wait whose prompt cache has expired into a miss: whatever it waits on, its return
+// pays to write the whole context to the cache again.
+func cold(s Status, rec record.Record, left time.Duration, hasCache bool) Status {
+	if !hasCache || left > 0 {
+		return s
+	}
+	d := s.Detail + "; the cache expired " + dur(-left) + " ago"
+	if c := rec.Context; c != nil && c.Tokens > 0 {
+		d += ", its return re-caches " + kTokens(c.Tokens) + " tokens"
+	}
+	return Status{Word: "miss", Glyph: "❄", Style: red.Bold(true), Needs: true, Detail: d}
 }
 
 // waits is an unbounded wait: amber, and wanting a look once it is old.
@@ -540,6 +553,10 @@ func Inspect(r Row, seen map[string]Seen, now time.Time, newest string, burn []f
 		}
 		out = append(out, label("age")+v)
 	}
+	if rec.Keepalives > 0 {
+		out = append(out, label("kept")+text.Render(fmt.Sprintf("warm by %d keepalive", rec.Keepalives))+
+			dim.Render(map[bool]string{true: "s", false: ""}[rec.Keepalives > 1]))
+	}
 	if t := rec.Tasks; t.Created > 0 {
 		out = append(out, label("tasks")+meter(float64(t.Completed)/float64(t.Created), 10, green)+" "+
 			text.Render(fmt.Sprintf("%d/%d", t.Completed, t.Created)))
@@ -632,7 +649,7 @@ func Headline(rows []Row, seen map[string]Seen, now time.Time) string {
 	for _, r := range rows {
 		st := Classify(r, seen, now)
 		switch {
-		case st.Word == "asks" || st.Word == "fail" || st.Word == "lost":
+		case st.Word == "asks" || st.Word == "fail" || st.Word == "lost" || st.Word == "miss":
 			urgent++
 		case st.Word == "done":
 			done++

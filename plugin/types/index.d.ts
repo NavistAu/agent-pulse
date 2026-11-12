@@ -29,6 +29,7 @@ export type Lanes = {
   subagents?: Record<string, Sub> // every running subagent, foreground or background, by agent id (SubagentStart/Stop)
   models?: Record<string, string> // Agent calls' requested model, queued by subagent type until its SubagentStart claims one
   tasks?: { created: number; completed: number } // the session's task list, for a progress bar
+  keepalive?: { count: number; at: number } // keepalive turns pulse sent while the session waited on its own work, and the last
   compacting?: number // when the main conversation's compaction began, epoch ms; absent when none runs
 
 }

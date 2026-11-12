@@ -3,7 +3,7 @@
 import type { EngineInterface, ProcessRunInit, Register, Timer } from 'claude-code'
 
 import {
-  bell, callEnd, callStart, DEBOUNCE, derive, elicitation, elicitationDone, empty, failure, MAIN, permissionAsked,
+  bell, callEnd, callStart, DEBOUNCE, derive, elicitation, elicitationDone, empty, failure, keepaliveDue, keepaliveSent, MAIN, permissionAsked,
   permissionDenied, personPrompted, record, ring, step, stop, subagentStart, subagentStop, task, turnEnd, turnStart,
   type Lanes, type State,
 } from './lanes'
@@ -153,7 +153,15 @@ async function publishOnce($: EngineInterface) {
   if (b === 'normal') L.belled = true // saved with the next publish
   if (b) await ringBell($).catch(() => {})
   if (reason !== toasted) await setToast($, reason)
+  if (keepaliveDue(L, state, rec.cacheTtl, now) && await $.env.get('PULSE_KEEPALIVE') !== '0') {
+    keepaliveSent(L, now)
+    await $.state.set(LANES, L)
+    void $.prompt.submit({ text: KEEPALIVE }).catch(() => {})
+  }
 }
+
+const KEEPALIVE = 'pulse keepalive: you are waiting on your own background work and the prompt cache is about to ' +
+  'expire. Do nothing else: reply with the single word ok.'
 
 // Mutate the lanes, then publish without waiting (the queue keeps order); a new blocker also
 // republishes once its debounce has passed.

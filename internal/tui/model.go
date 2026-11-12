@@ -34,12 +34,12 @@ type model struct {
 	recs   []record.Record
 	panes  map[string]tmux.Pane
 	seen   map[string]Seen
-	ghosts map[string]Row       // sessions that disappeared, kept for ghostFor
-	costs  map[string][]sample  // one cost reading per burnStep, for the burn sparkline
-	sel    string               // the selected session's id: selection follows the session
-	offset int                  // first list line shown
-	lines  []Line               // the list as last drawn, for clicks
-	listAt int                  // the screen row the list starts on
+	ghosts map[string]Row      // sessions that disappeared, kept for ghostFor
+	costs  map[string][]sample // one cost reading per burnStep, for the burn sparkline
+	sel    string              // the selected session's id: selection follows the session
+	offset int                 // first list line shown
+	lines  []Line              // the list as last drawn, for clicks
+	listAt int                 // the screen row the list starts on
 	w, h   int
 	now    time.Time
 	popup  bool // enter jumps and quits; a sidebar stays

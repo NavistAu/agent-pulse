@@ -32,9 +32,19 @@ const (
 	Faint      = "#585858" // rules and idle bars only, never text that must be read
 )
 
-// Window colours: saturated, each window one by its index, all 7:1 on Background, and kept away
-// from the state colours (red, amber, green) so a window never reads as a state.
-var windowColours = []string{"#00d7ff", "#ff5fff", "#ffff5f", "#5fafff", "#00ffaf", "#af87ff", "#d7ff00", "#ff87d7"}
+// Window colours, one hue per window by its index, kept off the state colours' hues. Each has a
+// full-strength shade for its bar (a mark, held to 3:1 on Background) and a lighter one for its
+// name (text, held to 7:1).
+var windowColours = []struct{ Bar, Text string }{
+	{"#0087ff", "#5fafff"}, // blue
+	{"#ff5f00", "#ff875f"}, // orange
+	{"#af00ff", "#d787ff"}, // purple
+	{"#00afd7", "#5fd7ff"}, // cyan
+	{"#d700af", "#ff87d7"}, // magenta
+	{"#ffd700", "#ffff87"}, // yellow
+	{"#00d787", "#5fffaf"}, // spring
+	{"#afd700", "#d7ff5f"}, // lime
+}
 
 func fg(c string) lipgloss.Style { return lipgloss.NewStyle().Foreground(lipgloss.Color(c)) }
 
@@ -327,10 +337,11 @@ func shells(rec record.Record) int {
 	return n
 }
 
-// windowColour is a window's colour, by its index.
-func windowColour(w int) string {
+// windowColour is a window's colours, by its index.
+func windowColour(w int) (bar, text string) {
 	n := len(windowColours)
-	return windowColours[(w%n+n)%n]
+	c := windowColours[(w%n+n)%n]
+	return c.Bar, c.Text
 }
 
 // Line is one screen line of the list and the session it belongs to ("" for none), for clicks.
@@ -387,7 +398,8 @@ func windowLines(rows []Row, multi bool, seen map[string]Seen, now time.Time, se
 			idle = false
 		}
 	}
-	barStyle, nameStyle := fg(windowColour(p.Window)), fg(windowColour(p.Window)).Bold(true)
+	barColour, nameColour := windowColour(p.Window)
+	barStyle, nameStyle := fg(barColour), fg(nameColour).Bold(true)
 	if idle { // the whole window is idle and out of cache: let it recede
 		barStyle, nameStyle = faint, dim
 	}
@@ -513,7 +525,8 @@ var homeDir, _ = os.UserHomeDir()
 func Inspect(r Row, seen map[string]Seen, now time.Time, newest string, burn []float64, w int) []string {
 	rec := r.Rec
 	st := Classify(r, seen, now)
-	title := fg(windowColour(r.Pane.Window)).Bold(true).Render(Name(r))
+	_, nameColour := windowColour(r.Pane.Window)
+	title := fg(nameColour).Bold(true).Render(Name(r))
 	if r.Pane.Name != "" {
 		title = fg(TbName).Render("⚇ ") + title
 	}

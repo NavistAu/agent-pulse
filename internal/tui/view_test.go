@@ -141,7 +141,14 @@ func luminance(hex string) float64 {
 
 func TestTextColoursMeetAAA(t *testing.T) {
 	bg := luminance(Background)
-	for _, c := range append([]string{Red, Amber, Green, Text, Dim, Current, TbName, PaneTag}, windowColours...) {
+	texts := []string{Red, Amber, Green, Text, Dim, Current, TbName, PaneTag}
+	for _, w := range windowColours {
+		texts = append(texts, w.Text)
+		if r := (luminance(w.Bar) + 0.05) / (luminance(Background) + 0.05); r < 3 {
+			t.Errorf("bar %s on %s: %.2f:1", w.Bar, Background, r)
+		}
+	}
+	for _, c := range texts {
 		if r := (luminance(c) + 0.05) / (bg + 0.05); r < 7 {
 			t.Errorf("%s on %s: %.2f:1", c, Background, r)
 		}

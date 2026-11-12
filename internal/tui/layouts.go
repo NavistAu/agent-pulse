@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -14,7 +15,7 @@ import (
 
 // Layout picks how an agent's three lines are drawn, cycled with v while the person compares them.
 // shortcut: package state set by the model; becomes a field once one layout is chosen.
-var Layout int
+var Layout = 1 // columns
 
 // Layouts names them, for the header.
 var Layouts = []string{"tint", "columns", "lines", "gauge"}
@@ -34,11 +35,26 @@ func layoutLines(r Row, st Status, lead, name, state, since, bar, stem string, n
 	var two, three string
 	switch Layouts[Layout] {
 	case "columns":
-		half := room / 2
-		two = fit(countText("shells", shells(rec), "", ended), half) + faint.Render("│") + " " + ctxGauge(rec, room-half-2, ended)
-		_, subs := subagentCounts(rec)
-		n, _ := subagentCounts(rec)
-		three = fit(countText("subs", n, subs, ended), half) + faint.Render("│") + " " + cacheGauge(rec, st, now, room-half-2, ended)
+		// Left: what runs (line 2 counts and models, line 3 subagent types). Right: two bars of one
+		// length, read by their units alone (% is context, m:ss is cache), so no labels.
+		gw := min(16, room/2)
+		lw := room - gw - 2
+		ns, _ := subagentCounts(rec)
+		left2 := faint.Render("◐ ·")
+		if n := shells(rec); n > 0 && !ended {
+			left2 = text.Render(fmt.Sprintf("◐ %d", n))
+		}
+		if ns > 0 && !ended {
+			left2 += "  " + text.Render(fmt.Sprintf("⣾ %d", ns)) + " " + dim.Render(modelCounts(rec))
+		} else {
+			left2 += "  " + faint.Render("⣾ ·")
+		}
+		left3 := ""
+		if !ended {
+			left3 = dim.Render(typeCounts(rec))
+		}
+		two = fit(left2, lw) + faint.Render(" │") + ctxBar(rec, gw, ended)
+		three = fit(left3, lw) + faint.Render(" │") + cacheBar(rec, st, now, gw, ended)
 	case "lines":
 		two = workText(rec, ended)
 		if st.Needs {
@@ -182,4 +198,62 @@ func stacked(rec record.Record, st Status, now time.Time, w int, ended bool) str
 		b.WriteString(c.Render("▀"))
 	}
 	return b.String()
+}
+
+// counted is "sonnet 2 fable 1": n per key, most first.
+func counted(n map[string]int) string {
+	keys := sortedKeys(n)
+	sort.SliceStable(keys, func(i, j int) bool { return n[keys[i]] > n[keys[j]] })
+	var parts []string
+	for _, k := range keys {
+		parts = append(parts, k+" "+strconv.Itoa(n[k]))
+	}
+	return strings.Join(parts, " ")
+}
+
+func modelCounts(rec record.Record) string {
+	n := map[string]int{}
+	for _, s := range rec.Subagents {
+		n[shortModel(s.Model)]++
+	}
+	return counted(n)
+}
+
+// typeCounts is "Explore 2 Plan 1": running subagents by type.
+func typeCounts(rec record.Record) string {
+	n := map[string]int{}
+	for _, s := range rec.Subagents {
+		n[s.Type]++
+	}
+	if len(n) == 0 {
+		for _, a := range rec.Agents {
+			n[a.Type]++
+		}
+	}
+	return counted(n)
+}
+
+// ctxBar is a bar and "45%" in w cells; cacheBar a bar and "52:10" (or "cold"). Same bar length.
+func ctxBar(rec record.Record, w int, ended bool) string {
+	f, ok := ctxFrac(rec)
+	if !ok || ended {
+		return " " + right(faint.Render("·"), w-1)
+	}
+	return " " + meter(f, w-6, ctxStyle(f)) + right(ctxStyle(f).Render(fmt.Sprintf("%d%%", int(f*100))), 5)
+}
+
+func cacheBar(rec record.Record, st Status, now time.Time, w int, ended bool) string {
+	left, ok := cacheLeft(rec, now)
+	switch {
+	case !ok || ended:
+		return " " + right(faint.Render("·"), w-1)
+	case left <= 0:
+		return " " + meter(0, w-6, dim) + right(red.Render("cold"), 5)
+	}
+	f := float64(left) / float64(time.Duration(rec.CacheTTL)*time.Millisecond)
+	v := clock(left)
+	if left >= 10*time.Minute {
+		v = dur(left)
+	}
+	return " " + meter(f, w-6, cacheStyle(st, left)) + right(cacheStyle(st, left).Render(v), 5)
 }

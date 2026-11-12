@@ -68,6 +68,8 @@ func TestClassify(t *testing.T) {
 }
 
 func TestListLaysOutWindowsAgentsAndCounts(t *testing.T) {
+	Layout = 0
+	defer func() { Layout = 1 }()
 	a := row("blocked", func(r *record.Record) {
 		r.Session = "a"
 		r.Blocked = map[string]record.Cause{"x": {Reason: "permission: Bash"}}
@@ -177,7 +179,7 @@ func TestASessionSpinsWhileAnyOfItsOwnWorkRuns(t *testing.T) {
 }
 
 func TestEveryLayoutKeepsThreeLinesAtWidth(t *testing.T) {
-	defer func() { Layout = 0 }()
+	defer func() { Layout = 1 }()
 	a := row("blocked", func(r *record.Record) {
 		r.Blocked = map[string]record.Cause{"x": {Reason: "permission: Bash"}}
 		r.Context = &record.Context{Tokens: 400_000, Window: 1_000_000}
@@ -195,5 +197,26 @@ func TestEveryLayoutKeepsThreeLinesAtWidth(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestColumnsShowsSubagentModelsAndTypesBesideEqualBars(t *testing.T) {
+	Layout = 1
+	a := row("background", func(r *record.Record) {
+		r.Context = &record.Context{Tokens: 450_000, Window: 1_000_000}
+		r.Subagents = map[string]record.Sub{"1": {Type: "Explore", Model: "claude-sonnet-5-5"}, "2": {Type: "Explore", Model: "claude-sonnet-5-5"}, "3": {Type: "Plan", Model: "fable"}}
+	})
+	lines := List([]Row{a}, map[string]Seen{"s": {Seq: 1, At: t0}}, t0, "", 44)
+	two, three := ansi.Strip(lines[2].Text), ansi.Strip(lines[3].Text)
+	for _, want := range []string{"⣾ 3", "sonnet 2 fable 1", "45%"} {
+		if !strings.Contains(two, want) {
+			t.Errorf("line 2 %q lacks %q", two, want)
+		}
+	}
+	if !strings.Contains(three, "Explore 2 Plan 1") {
+		t.Errorf("line 3 %q lacks the types", three)
+	}
+	if ansi.StringWidth(two[:strings.Index(two, "│")]) != ansi.StringWidth(three[:strings.Index(three, "│")]) || strings.Count(two, "━") != 10 || strings.Count(three, "━") != 10 {
+		t.Errorf("bars differ:\n%s\n%s", two, three)
 	}
 }

@@ -1,8 +1,8 @@
 // The session's lanes and the state they derive. Pure: no `$`, so every rule here is tested
 // directly; register.ts feeds it events and publishes what it derives.
-import type { AgentRun, BgTask, Call, Cause, Cron, Fg, Lanes, State } from '../types'
+import type { AgentRun, BgTask, Call, Cause, Cron, Fg, Lanes, State, Sub } from '../types'
 
-export type { AgentRun, BgTask, Call, Cause, Cron, Fg, Lanes, State }
+export type { AgentRun, BgTask, Call, Cause, Cron, Fg, Lanes, State, Sub }
 
 export const MAIN = 'main' // the main agent's key wherever an agent is named
 export const PERSON = 'person' // owner of a cause only the person clears (pulse_ring)
@@ -19,6 +19,7 @@ export function turnStart(l: Lanes, agent: string, turn: string) {
   l.main = true
   l.stopped = false
   delete l.peer
+  delete l.failed
 }
 
 export function step(l: Lanes, agent: string, now: number) {
@@ -66,6 +67,8 @@ export function callStart(l: Lanes, id: string, agent: string, tool: string, inp
   if (tool === 'SendMessage') l.peer = String(field(input, 'to') ?? 'a peer')
   else delete l.peer
   if (tool === 'Agent') {
+    const model = field(input, 'model')
+    if (typeof model === 'string') (l.models ??= {})[String(field(input, 'subagent_type') ?? 'general-purpose')] = model
     if (field(input, 'run_in_background') === true) return // it shows up in Stop.background_tasks
     l.agents[id] = {
       type: String(field(input, 'subagent_type') ?? 'general-purpose'),
@@ -94,11 +97,34 @@ export function callEnd(l: Lanes, id: string, result: unknown, now: number) {
   }
 }
 
+// Subagents, foreground or background, main's or nested, live from SubagentStart/Stop. The model is
+// the one its Agent call asked for, if any ('' when it runs on its definition's default).
+export function subagentStart(l: Lanes, id: string, type: string, now: number) {
+  const model = l.models?.[type] ?? ''
+  if (l.models) delete l.models[type]
+  ;(l.subagents ??= {})[id] = { type, model, startedAt: now }
+}
+
+export function subagentStop(l: Lanes, id: string) {
+  if (l.subagents) delete l.subagents[id]
+}
+
+export function failure(l: Lanes, error: string) {
+  l.failed = error || 'error'
+}
+
+export function task(l: Lanes, done: boolean) {
+  const t = (l.tasks ??= { created: 0, completed: 0 })
+  if (done) t.completed++
+  else t.created++
+}
+
 export function derive(l: Lanes, now: number): State {
   if (Object.values(l.blocked).some(c => c.visibleAt <= now)) return 'blocked'
   if (l.main || l.compacting || Object.keys(l.fg).length || Object.keys(l.agents).length) return 'working'
+  if (l.failed) return 'failed'
   if (l.uncertain) return 'unsure'
-  if (l.background.length) return 'background'
+  if (l.background.length || Object.keys(l.subagents ?? {}).length) return 'background'
   if (l.crons.length) return 'sleeping'
   if (l.peer) return 'waiting'
   return 'awaiting'
@@ -164,7 +190,7 @@ export function personPrompted(l: Lanes) {
 // `belled`: the normal bell already rang since the person's last prompt; it does not ring again.
 export function bell(prev: State | undefined, next: State, belled = false): 'normal' | 'critical' | undefined {
   if (prev === undefined || prev === next) return undefined
-  if (next === 'blocked') return 'critical'
+  if (next === 'blocked' || next === 'failed') return 'critical'
   if (next === 'awaiting' && !belled) return 'normal'
   return undefined
 }
@@ -173,6 +199,8 @@ export type Meta = {
   session: string; cwd: string; branch: string
   tmux: { socket: string; pane: string } | null
   since: number; seq: number; cacheTtl: number
+  // The session's own figures, absent when the engine would not say.
+  startedAt?: number; context?: { tokens?: number; window: number }; cost?: number; version?: string; model?: string
 }
 
 // What comb holds for the session: the spec's record. `calls`, `turns` and `stopped` stay inside.
@@ -181,7 +209,8 @@ export function record(l: Lanes, m: Meta, now: number) {
     Object.entries(l.blocked).filter(([, c]) => c.visibleAt <= now).map(([id, c]) => [id, { reason: c.reason, at: c.visibleAt }]))
   return {
     ...m, title: l.title, state: derive(l, now), lastRequest: l.lastRequest,
-    main: l.main, compacting: l.compacting ?? 0, peer: l.peer ?? '', fg: l.fg, agents: l.agents, background: l.background,
+    main: l.main, compacting: l.compacting ?? 0, peer: l.peer ?? '', failed: l.failed ?? '',
+    subagents: l.subagents ?? {}, tasks: l.tasks ?? { created: 0, completed: 0 }, fg: l.fg, agents: l.agents, background: l.background,
     backgroundUncertain: l.uncertain, crons: l.crons, blocked: visible,
   }
 }

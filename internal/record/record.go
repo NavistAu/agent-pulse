@@ -36,6 +36,24 @@ type Cron struct {
 	Prompt    string `json:"prompt"`
 }
 
+// Sub is a running subagent; Model is "" when it runs on its definition's default.
+type Sub struct {
+	Type      string `json:"type"`
+	Model     string `json:"model"`
+	StartedAt int64  `json:"startedAt"`
+}
+
+type Tasks struct {
+	Created   int `json:"created"`
+	Completed int `json:"completed"`
+}
+
+// Context is the context window's fill; Tokens is 0 before the first reply.
+type Context struct {
+	Tokens int `json:"tokens"`
+	Window int `json:"window"`
+}
+
 type Cause struct {
 	Reason string `json:"reason"`
 	At     int64  `json:"at"`
@@ -61,6 +79,14 @@ type Record struct {
 	Main                bool             `json:"main"`
 	Compacting          int64            `json:"compacting"` // when a compaction began; 0 when none runs
 	Peer                string           `json:"peer"`       // in state waiting: the agent or session it messaged
+	Failed              string           `json:"failed"`     // in state failed: the API error
+	Subagents           map[string]Sub   `json:"subagents"`  // every running subagent, by agent id
+	Tasks               Tasks            `json:"tasks"`
+	StartedAt           int64            `json:"startedAt"` // when the session began (its first launch, if resumed)
+	Context             *Context         `json:"context"`
+	Cost                float64          `json:"cost"` // USD so far
+	Version             string           `json:"version"`
+	Model               string           `json:"model"`
 	Fg                 map[string]Fg    `json:"fg"`
 	Agents              map[string]Agent `json:"agents"`
 	Background          []Bg             `json:"background"`

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { bell, callEnd, callStart, derive, elicitation, elicitationDone, empty, MAIN, permissionAsked, permissionDenied, personPrompted, record, ring, step, stop, turnEnd, turnStart } from './lanes'
+import { bell, callEnd, callStart, derive, failure, subagentStart, subagentStop, task as taskEvent, elicitation, elicitationDone, empty, MAIN, permissionAsked, permissionDenied, personPrompted, record, ring, step, stop, turnEnd, turnStart } from './lanes'
 
 test('a main turn is working, and ends unsure without a Stop', () => {
   const l = empty()
@@ -265,4 +265,37 @@ test('a turn that ends on a SendMessage waits on the peer, without a bell; later
   callStart(l, 'c2', MAIN, 'SendMessage', { to: 'builder' }, 20)
   callStart(l, 'c3', MAIN, 'Bash', { command: 'ls' }, 21)
   expect(l.peer).toBeUndefined()
+})
+
+test('subagents are live from start to stop, with the model their Agent call asked for', () => {
+  const l = empty()
+  turnStart(l, MAIN, 't1')
+  callStart(l, 'c1', MAIN, 'Agent', { subagent_type: 'Explore', description: 'map', model: 'haiku', run_in_background: true }, 10)
+  callEnd(l, 'c1', {}, 11)
+  subagentStart(l, 'a1', 'Explore', 12)
+  subagentStart(l, 'a2', 'Plan', 13)
+  expect(l.subagents).toEqual({ a1: { type: 'Explore', model: 'haiku', startedAt: 12 }, a2: { type: 'Plan', model: '', startedAt: 13 } })
+  stop(l, [], [], 14)
+  turnEnd(l, MAIN, 't1')
+  expect(derive(l, 15)).toBe('background') // its own subagents still run: not the person's turn
+  subagentStop(l, 'a1')
+  subagentStop(l, 'a2')
+  expect(derive(l, 16)).toBe('awaiting')
+})
+
+test('an API error ends the turn failed, ringing critical, until the next main turn', () => {
+  const l = empty()
+  turnStart(l, MAIN, 't1')
+  failure(l, 'rate_limit')
+  turnEnd(l, MAIN, 't1')
+  expect(derive(l, 1)).toBe('failed')
+  expect(bell('working', 'failed')).toBe('critical')
+  turnStart(l, MAIN, 't2')
+  expect(l.failed).toBeUndefined()
+})
+
+test('the task list counts created and completed tasks', () => {
+  const l = empty()
+  taskEvent(l, false); taskEvent(l, false); taskEvent(l, true)
+  expect(l.tasks).toEqual({ created: 2, completed: 1 })
 })

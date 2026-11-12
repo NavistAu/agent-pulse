@@ -7,7 +7,8 @@ export type BgTask = {
   firstSeen: number
 }
 export type Cron = { id: string; schedule: string; recurring: boolean; prompt: string }
-export type Cause = { reason: string; agent: string; turn: string; visibleAt: number }
+export type Sub = { type: string; model: string; startedAt: number }
+export type Cause ={ reason: string; agent: string; turn: string; visibleAt: number }
 
 export type Lanes = {
   main: boolean
@@ -24,11 +25,15 @@ export type Lanes = {
   title: string
   peer?: string // the main turn's last tool call was a SendMessage to this agent or session: it waits on them, not the person
   belled?: boolean // the normal bell has rung since the person's last prompt: a peer's reply or a background result going quiet again does not ring twice
+  failed?: string // the main turn ended on an API error (StopFailure); cleared by the next main turn
+  subagents?: Record<string, Sub> // every running subagent, foreground or background, by agent id (SubagentStart/Stop)
+  models?: Record<string, string> // Agent calls' requested model, queued by subagent type until its SubagentStart claims one
+  tasks?: { created: number; completed: number } // the session's task list, for a progress bar
   compacting?: number // when the main conversation's compaction began, epoch ms; absent when none runs
 
 }
 
-export type State = 'blocked' | 'working' | 'unsure' | 'background' | 'sleeping' | 'waiting' | 'awaiting'
+export type State = 'blocked' | 'working' | 'unsure' | 'background' | 'sleeping' | 'waiting' | 'awaiting' | 'failed'
 
 declare module 'claude-code' {
   interface PluginState {

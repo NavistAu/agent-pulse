@@ -3,8 +3,8 @@
 import type { EngineInterface, ProcessRunInit, Register, Timer } from 'claude-code'
 
 import {
-  bell, callEnd, callStart, DEBOUNCE, derive, elicitation, elicitationDone, empty, MAIN, permissionAsked,
-  permissionDenied, personPrompted, record, ring, step, stop, turnEnd, turnStart,
+  bell, callEnd, callStart, DEBOUNCE, derive, elicitation, elicitationDone, empty, failure, MAIN, permissionAsked,
+  permissionDenied, personPrompted, record, ring, step, stop, subagentStart, subagentStop, task, turnEnd, turnStart,
   type Lanes, type State,
 } from './lanes'
 
@@ -23,6 +23,7 @@ let counter = 0
 let tty: string | undefined
 let branch: string | undefined
 let heartbeat: Timer | undefined
+let version: string | undefined
 
 const key = (session: string) => `pulse.sessions.${session}`
 const ok = (r?: { exitCode: number }) => r?.exitCode === 0
@@ -126,7 +127,14 @@ async function publishOnce($: EngineInterface) {
     branch = ok(r) ? r!.stdout.trim() : ''
   }
   const seq = (published?.seq ?? 0) + 1
-  const rec = record(L, { session, cwd, branch, tmux: await paneInfo($), since, seq, cacheTtl: CACHE_TTL }, now)
+  version ??= await $.session.version().then(v => v.version, () => undefined)
+  const usage = await $.session.usage().catch(() => undefined)
+  const model = await $.session.model().catch(() => undefined)
+  const rec = record(L, {
+    session, cwd, branch, tmux: await paneInfo($), since, seq, cacheTtl: CACHE_TTL,
+    ...(usage ? { startedAt: usage.startedAt, context: usage.context, ...(usage.cost ? { cost: usage.cost.usd } : {}) } : {}),
+    ...(version ? { version } : {}), ...(model ? { model } : {}),
+  }, now)
   const reason = state === 'blocked' ? Object.values(rec.blocked)[0]?.reason : undefined
   published = { state, since, seq, ...(reason === undefined ? {} : { toast: reason }) }
   await $.state.set(LANES, L)
@@ -251,6 +259,31 @@ export const register: Register = on => {
 
   on('classic.ElicitationResult', async ($, e, next) => {
     await change($, () => elicitationDone(L, e.mcp_server_name, e.elicitation_id))
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('classic.StopFailure', async ($, e, next) => {
+    await change($, () => failure(L, String(e.error ?? '')))
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('classic.SubagentStart', async ($, e, next) => {
+    await change($, now => subagentStart(L, e.agent_id, e.agent_type, now))
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('classic.SubagentStop', async ($, e, next) => {
+    await change($, () => subagentStop(L, e.agent_id))
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('classic.TaskCreated', async ($, e, next) => {
+    await change($, () => task(L, false))
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('classic.TaskCompleted', async ($, e, next) => {
+    await change($, () => task(L, true))
     return next(e)
   }).catch(($, e, next) => next(e))
 

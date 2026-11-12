@@ -2,17 +2,19 @@ package tui
 
 import (
 	"os"
-	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"pulse/internal/record"
 	"pulse/internal/source"
 	"pulse/internal/tmux"
 )
 
-// snapMsg is every session on this server and its panes, from comb or the demo.
+// snapMsg is every session on this server and its panes, from comb.
 type snapMsg struct {
 	recs  []record.Record
 	panes map[string]tmux.Pane
@@ -21,6 +23,11 @@ type snapMsg struct {
 type statusMsg string
 type tickMsg time.Time
 
+type sample struct {
+	at   time.Time
+	cost float64
+}
+
 type model struct {
 	socket string
 	status string
@@ -28,25 +35,28 @@ type model struct {
 	panes  map[string]tmux.Pane
 	seen   map[string]Seen
 	ghosts map[string]Row       // sessions that disappeared, kept for ghostFor
-	folded map[string]bool      // window keys
-	filter int                  // index into filters
-	own    string               // this TUI's own pane, for the "this window" filter
-	popup  bool                 // enter jumps and quits; a sidebar stays
-	open   map[string]int       // session keys showing lanes → high-water lane count
-	sel    string               // selected item key: selection follows the item, not the line
-	selIdx int                  // its last line, to land near it when it goes
-	offset int
+	costs  map[string][]sample  // one cost reading per burnStep, for the burn sparkline
+	sel    string               // the selected session's id: selection follows the session
+	offset int                  // first list line shown
+	lines  []Line               // the list as last drawn, for clicks
+	listAt int                  // the screen row the list starts on
 	w, h   int
 	now    time.Time
-	jump   string // pane to switch to after the program exits
+	popup  bool // enter jumps and quits; a sidebar stays
+	jump   string
 	note   string
 	noteAt time.Time
-	demo   *Sim
 }
 
+const (
+	burnStep  = 30 * time.Second
+	burnKeep  = 20
+	chromeTop = 2 // headline, column labels
+)
+
 func newModel(socket string) *model {
-	return &model{socket: socket, status: "comb connecting", seen: map[string]Seen{}, ghosts: map[string]Row{},
-		folded: map[string]bool{}, open: map[string]int{}, now: time.Now(), w: 80, h: 24}
+	return &model{socket: socket, status: "connecting", seen: map[string]Seen{}, ghosts: map[string]Row{},
+		costs: map[string][]sample{}, now: time.Now(), w: 40, h: 40}
 }
 
 func tick() tea.Cmd { return tea.Tick(refresh, func(t time.Time) tea.Msg { return tickMsg(t) }) }
@@ -62,35 +72,20 @@ func (m *model) rows() []Row {
 	return rows
 }
 
-var filters = []string{"all sessions", "this window", "needs you"}
-
-// shown is the rows the current filter keeps.
-func (m *model) shown() []Row {
-	rows := m.rows()
-	if m.filter == 0 {
-		return rows
-	}
-	here, _ := windowOf(Row{Pane: m.panes[m.own]})
-	var out []Row
-	for _, r := range rows {
-		k, _ := windowOf(r)
-		if (m.filter == 1 && k == here && m.own != "") || (m.filter == 2 && needsYou(r, stale(r, m.seen, m.now))) {
-			out = append(out, r)
-		}
-	}
-	return out
-}
-
-func (m *model) items() []item { return tree(m.shown(), m.folded, m.open, m.now) }
-
 // apply takes a new snapshot: sessions that vanished become ghosts, seq changes refresh liveness.
 func (m *model) apply(s snapMsg) {
+	m.now = s.at
 	live := map[string]bool{}
 	for _, r := range s.recs {
 		live[r.Session] = true
 		delete(m.ghosts, r.Session)
 		if v, ok := m.seen[r.Session]; !ok || v.Seq != r.Seq {
 			m.seen[r.Session] = Seen{Seq: r.Seq, At: m.now}
+		}
+		cs := m.costs[r.Session]
+		if r.Cost > 0 && (len(cs) == 0 || m.now.Sub(cs[len(cs)-1].at) >= burnStep) {
+			cs = append(cs, sample{m.now, r.Cost})
+			m.costs[r.Session] = cs[max(0, len(cs)-burnKeep):]
 		}
 	}
 	for _, r := range Rows(m.recs, m.panes) {
@@ -100,6 +95,23 @@ func (m *model) apply(s snapMsg) {
 		}
 	}
 	m.recs, m.panes = s.recs, s.panes
+	if m.sel == "" {
+		m.sel = m.home()
+	}
+}
+
+// home is the session the sidebar opens on: the one in the person's current pane, else the first.
+func (m *model) home() string {
+	rows := m.rows()
+	for _, r := range rows {
+		if r.Pane.Active && r.Pane.WindowActive {
+			return r.Rec.Session
+		}
+	}
+	if len(rows) > 0 {
+		return rows[0].Rec.Session
+	}
+	return ""
 }
 
 func (m *model) expire() {
@@ -107,100 +119,124 @@ func (m *model) expire() {
 		if m.now.Sub(g.Ended) > ghostFor {
 			delete(m.ghosts, id)
 			delete(m.seen, id)
-			delete(m.open, "s:"+id)
+			delete(m.costs, id)
 		}
 	}
 }
 
-// cursor is the selected line, re-found by key; a vanished key lands on the nearest line.
-func (m *model) cursor(items []item) int {
-	for i, it := range items {
-		if it.key == m.sel {
-			return i
+// burn is dollars per minute between successive cost readings.
+func (m *model) burn(id string) []float64 {
+	cs := m.costs[id]
+	var out []float64
+	for i := 1; i < len(cs); i++ {
+		if d := cs[i].at.Sub(cs[i-1].at).Minutes(); d > 0 {
+			out = append(out, (cs[i].cost-cs[i-1].cost)/d)
 		}
 	}
-	i := min(m.selIdx, len(items)-1)
-	for i > 0 && !items[i].selectable() {
-		i--
+	return out
+}
+
+// newest is the newest Claude Code version any session runs.
+func (m *model) newest() string {
+	best := ""
+	for _, r := range m.recs {
+		if newer(r.Version, best) {
+			best = r.Version
+		}
 	}
-	if i >= 0 && i < len(items) {
-		m.sel = items[i].key
+	return best
+}
+
+// newer compares dotted versions numerically ("2.1.322" > "2.1.99").
+func newer(a, b string) bool {
+	pa, pb := strings.Split(strings.SplitN(a, "-", 2)[0], "."), strings.Split(strings.SplitN(b, "-", 2)[0], ".")
+	for i := 0; i < max(len(pa), len(pb)); i++ {
+		var x, y int
+		if i < len(pa) {
+			x, _ = strconv.Atoi(pa[i])
+		}
+		if i < len(pb) {
+			y, _ = strconv.Atoi(pb[i])
+		}
+		if x != y {
+			return x > y
+		}
 	}
-	return i
+	return false
+}
+
+func (m *model) selected() (Row, bool) {
+	for _, r := range m.rows() {
+		if r.Rec.Session == m.sel {
+			return r, true
+		}
+	}
+	return Row{}, false
 }
 
 func (m *model) move(d int) {
-	items := m.items()
-	i := m.cursor(items)
-	for j := i + d; j >= 0 && j < len(items); j += d {
-		if items[j].selectable() {
-			m.sel = items[j].key
+	rows := m.rows()
+	for i, r := range rows {
+		if r.Rec.Session == m.sel && i+d >= 0 && i+d < len(rows) {
+			m.sel = rows[i+d].Rec.Session
 			return
 		}
 	}
-}
-
-// fold closes (left) or opens (right) the selected window or session; left on a closed session
-// selects its window.
-func (m *model) fold(close bool) {
-	items := m.items()
-	i := m.cursor(items)
-	if i < 0 {
-		return
-	}
-	it := items[i]
-	switch {
-	case it.kind == kSession && close && !it.folded:
-		delete(m.open, it.key)
-	case it.kind == kSession && close:
-		m.sel, _ = windowOf(it.rows[0])
-	case it.kind == kSession:
-		if _, ok := m.open[it.key]; !ok {
-			m.open[it.key] = 0
-		}
-	case close:
-		m.folded[it.key] = true
-	default:
-		delete(m.folded, it.key)
+	if len(rows) > 0 && m.sel == "" {
+		m.sel = rows[0].Rec.Session
 	}
 }
 
-// next selects the next session needing you: blocked, then awaiting, then unsure, longest waiting first.
+// next selects the next session, in list order, that needs the person.
 func (m *model) next() {
-	rank := map[string]int{"blocked": 0, "awaiting": 1, "unsure": 2}
-	var want []Row
-	for _, r := range Rows(m.recs, m.panes) {
-		if _, ok := rank[r.Rec.State]; ok {
-			want = append(want, r)
+	rows := m.rows()
+	start := 0
+	for i, r := range rows {
+		if r.Rec.Session == m.sel {
+			start = i + 1
 		}
 	}
-	if len(want) == 0 {
-		m.say("nobody needs you")
-		return
-	}
-	sort.SliceStable(want, func(i, j int) bool {
-		a, b := want[i].Rec, want[j].Rec
-		if rank[a.State] != rank[b.State] {
-			return rank[a.State] < rank[b.State]
-		}
-		return a.Since < b.Since
-	})
-	k := 0
-	for i, r := range want {
-		if "s:"+r.Rec.Session == m.sel {
-			k = (i + 1) % len(want)
+	for k := range rows {
+		r := rows[(start+k)%len(rows)]
+		if Classify(r, m.seen, m.now).Needs {
+			m.sel = r.Rec.Session
+			return
 		}
 	}
-	r := want[k]
-	wk, _ := windowOf(r)
-	delete(m.folded, wk)
-	if m.filter == 1 {
-		m.filter = 0 // it may be in another window
+	m.say("nothing needs you")
+}
+
+// window selects the first session in the window with tmux index n.
+func (m *model) window(n int) {
+	for _, r := range m.rows() {
+		if r.Pane.ID != "" && r.Pane.Window == n {
+			m.sel = r.Rec.Session
+			return
+		}
 	}
-	m.sel = "s:" + r.Rec.Session
+	m.say("no session in window " + strconv.Itoa(n))
 }
 
 func (m *model) say(s string) { m.note, m.noteAt = s, m.now }
+
+// goTo jumps to the selected session's pane; a popup then quits.
+func (m *model) goTo() tea.Cmd {
+	r, ok := m.selected()
+	switch {
+	case !ok:
+		return nil
+	case !r.Ended.IsZero() || r.Pane.ID == "":
+		m.say("that pane is gone")
+		return nil
+	case m.popup:
+		m.jump = r.Rec.Tmux.Pane
+		return tea.Quit
+	}
+	if err := tmux.Jump(m.socket, r.Rec.Tmux.Pane); err != nil {
+		m.say("jump failed")
+	}
+	return nil
+}
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -208,9 +244,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.w, m.h = msg.Width, msg.Height
 	case tickMsg:
 		m.now = time.Time(msg)
-		if m.demo != nil {
-			m.apply(m.demo.Step(m.now))
-		}
 		m.expire()
 		if m.note != "" && m.now.Sub(m.noteAt) > 3*time.Second {
 			m.note = ""
@@ -219,91 +252,120 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case statusMsg:
 		m.status = string(msg)
 	case snapMsg:
-		m.now = msg.at
 		m.apply(msg)
+	case panesMsg:
+		m.panes = msg
+	case tea.MouseClickMsg:
+		y := msg.Mouse().Y - m.listAt + m.offset
+		if y >= 0 && y < len(m.lines) && m.lines[y].Session != "" {
+			m.sel = m.lines[y].Session
+			return m, m.goTo()
+		}
 	case tea.KeyPressMsg:
-		switch msg.String() {
+		k := msg.String()
+		switch k {
 		case "q", "esc", "ctrl+c":
 			return m, tea.Quit
 		case "up", "k":
 			m.move(-1)
 		case "down", "j":
 			m.move(1)
-		case "left", "h":
-			m.fold(true)
-		case "right", "l", "space":
-			m.fold(false)
 		case "n", "tab":
 			m.next()
-		case "f":
-			m.filter = (m.filter + 1) % len(filters)
 		case "enter":
-			items := m.items()
-			i := m.cursor(items)
-			if i < 0 {
-				break
-			}
-			it := items[i]
-			if it.kind != kSession {
-				if it.folded {
-					delete(m.folded, it.key)
-				} else {
-					m.folded[it.key] = true
-				}
-				break
-			}
-			if !it.rows[0].Ended.IsZero() {
-				m.say("that session has ended")
-				break
-			}
-			if m.demo != nil {
-				m.say("demo: would jump to " + Name(it.rows[0]))
-				break
-			}
-			if m.popup {
-				m.jump = it.rows[0].Rec.Tmux.Pane
-				return m, tea.Quit
-			}
-			if err := tmux.Jump(m.socket, it.rows[0].Rec.Tmux.Pane); err != nil {
-				m.say("jump failed: " + err.Error())
+			return m, m.goTo()
+		default:
+			if n, err := strconv.Atoi(k); err == nil && len(k) == 1 {
+				m.window(n)
 			}
 		}
 	}
 	return m, nil
 }
 
+// inspectHeight is the inspection pane's share of the screen.
+func inspectHeight(h int) int { return max(8, min(18, h*2/5)) }
+
 func (m *model) View() tea.View {
-	items := m.items()
-	i := m.cursor(items)
-	m.selIdx = max(i, 0)
-	v := View{Items: items, Sel: i, Seen: m.seen, Now: m.now, W: m.w, H: m.h, Status: m.status,
-		Filter: filters[m.filter], Note: m.note, AllRows: m.rows()}
-	list, first, n := List(v, max(m.w, 24))
-	room := max(m.h, 6) - Chrome
-	if first < m.offset {
-		m.offset = first
-	}
-	if first+n > m.offset+room {
-		m.offset = first + n - room
-	}
-	m.offset = max(0, min(m.offset, len(list)-room))
-	v.Offset = m.offset
-	tv := tea.NewView(Render(v))
+	tv := tea.NewView(m.Render())
 	tv.AltScreen = true
+	tv.MouseMode = tea.MouseModeCellMotion
 	return tv
 }
 
-// Run shows the list until q. Enter moves this client to the chosen pane; as a popup it then quits.
-// With demo, simulated sessions stand in for comb.
-func Run(demo, popup bool) error {
-	m := newModel(record.Socket(os.Getenv("TMUX")))
-	m.own, m.popup = os.Getenv("TMUX_PANE"), popup
-	if demo {
-		m.demo, m.status = NewSim(time.Now()), "demo"
-		m.own = "%101" // the first simulated pane
-		_, err := tea.NewProgram(m).Run()
-		return err
+// Render draws the whole screen at the model's size.
+func (m *model) Render() string {
+	w, h := max(m.w, 30), max(m.h, 16)
+	rows := m.rows()
+	clock := dim.Render(m.now.Format("15:04"))
+	if m.status != "comb live" {
+		clock = amber.Render(m.status) + " " + clock
 	}
+	head := " " + fg(Current).Bold(true).Render("pulse") + "  " + Headline(rows, m.seen, m.now)
+	out := []string{fit(head, w-ansi.StringWidth(clock)-1) + clock + " ", Header(w)}
+
+	ih := inspectHeight(h)
+	room := h - chromeTop - ih - 1
+	m.lines = List(rows, m.seen, m.now, m.sel, w)
+	if len(rows) == 0 {
+		m.lines = []Line{{Text: dim.Render(" no Claude sessions on this tmux server")}}
+	}
+	first, last := -1, -1
+	for i, l := range m.lines {
+		if l.Session == m.sel {
+			if first < 0 {
+				first = i
+			}
+			last = i
+		}
+	}
+	if first >= 0 {
+		// Keep the selection in view, with its window heading when it fits.
+		if first-1 < m.offset {
+			m.offset = max(0, first-1)
+		}
+		if last >= m.offset+room {
+			m.offset = last - room + 1
+		}
+	}
+	m.offset = max(0, min(m.offset, len(m.lines)-room))
+	m.listAt = len(out)
+	for i := range room {
+		s := ""
+		if j := m.offset + i; j < len(m.lines) {
+			s = m.lines[j].Text
+		}
+		out = append(out, fit(s, w))
+	}
+
+	var insp []string
+	if r, ok := m.selected(); ok {
+		insp = Inspect(r, m.seen, m.now, m.newest(), m.burn(r.Rec.Session), w-1)
+	}
+	for i := range ih {
+		s := ""
+		if i < len(insp) {
+			s = " " + insp[i]
+		}
+		if i == ih-1 && len(insp) > ih {
+			s = dim.Render(" …")
+		}
+		out = append(out, fit(s, w))
+	}
+
+	foot := dim.Render(" ↑↓ select  ⏎ go  n needs you  1-9 window  q quit")
+	if m.note != "" {
+		foot = " " + amber.Render(m.note)
+	}
+	out = append(out, fit(foot, w))
+	return strings.Join(out, "\n")
+}
+
+// Run shows the sidebar until q. Enter or a click moves this client to the session's pane; as a
+// popup it then quits.
+func Run(popup bool) error {
+	m := newModel(record.Socket(os.Getenv("TMUX")))
+	m.popup = popup
 	p := tea.NewProgram(m)
 	c, err := source.Client()
 	if err != nil {
@@ -329,6 +391,14 @@ func Run(demo, popup bool) error {
 			time.Sleep(time.Second) // the daemon restarted or the stream failed: watch again
 		}
 	}()
+	// tmux names and focus change without comb hearing of it: read the panes again every second.
+	go func() {
+		for range time.Tick(time.Second) {
+			if panes, err := tmux.Panes(m.socket); err == nil {
+				p.Send(panesMsg(panes))
+			}
+		}
+	}()
 	if _, err := p.Run(); err != nil {
 		return err
 	}
@@ -337,3 +407,5 @@ func Run(demo, popup bool) error {
 	}
 	return nil
 }
+
+type panesMsg map[string]tmux.Pane

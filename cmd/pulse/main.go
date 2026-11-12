@@ -13,7 +13,7 @@ import (
 	"pulse/internal/tui"
 )
 
-const usage = "usage: pulse tab <tmux socket> <pane id>... | pulse tui [--popup] [--demo]"
+const usage = "usage: pulse tab <tmux socket> <pane id>... | pulse tui [--popup]"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -24,7 +24,7 @@ func main() {
 	case "tab":
 		fmt.Print(tab(os.Args[2:]))
 	case "tui":
-		if err := tui.Run(slices.Contains(os.Args[2:], "--demo"), slices.Contains(os.Args[2:], "--popup")); err != nil {
+		if err := tui.Run(slices.Contains(os.Args[2:], "--popup")); err != nil {
 			fmt.Fprintln(os.Stderr, "pulse:", err)
 			os.Exit(1)
 		}

@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"pulse/internal/record"
@@ -17,93 +16,105 @@ var t0 = time.UnixMilli(1_794_000_000_000)
 
 func ago(d time.Duration) int64 { return t0.Add(-d).UnixMilli() }
 
-func fixture() []Row {
-	panes := map[string]tmux.Pane{
-		"%20": {ID: "%20", Session: "main", Window: 2, WindowName: "pulse test"},
-		"%3":  {ID: "%3", Session: "alpha", Window: 1, WindowName: "edit"},
+func row(state string, f func(*record.Record)) Row {
+	r := record.Record{Session: "s", State: state, Since: ago(time.Minute), Seq: 1, CacheTTL: 300_000,
+		LastRequest: ago(time.Minute), Tmux: &record.Tmux{Pane: "%1"}}
+	if f != nil {
+		f(&r)
 	}
-	recs := []record.Record{
-		{Session: "s1", Cwd: "/x/scratchpad", Branch: "main", State: "blocked", Main: true, CacheTTL: 300000,
-			LastRequest: ago(time.Minute), Seq: 5, Tmux: &record.Tmux{Pane: "%20"},
-			Fg:         map[string]record.Fg{"t1": {Tool: "Bash", Command: "ping -c 30 127.0.0.1", StartedAt: ago(4 * time.Minute)}},
-			Background: []record.Bg{{Type: "shell", Description: "sleep 40", FirstSeen: ago(2 * time.Minute)}},
-			Crons:      []record.Cron{{Schedule: "*/5 * * * *"}},
-			Blocked:    map[string]record.Cause{"t1": {Reason: "permission: Bash", At: ago(12 * time.Second)}}},
-		{Session: "s2", Cwd: "/y/app", State: "awaiting", Seq: 9, Tmux: &record.Tmux{Pane: "%3"}},
-		{Session: "s3", Cwd: "/z/gone", State: "awaiting", Seq: 1, Tmux: &record.Tmux{Pane: "%99"}},
-	}
-	return Rows(recs, panes)
+	return Row{Rec: r, Pane: tmux.Pane{ID: "%1", Session: "0", Window: 1, WindowName: "w", Index: 0}}
 }
 
-func TestRowsGroupAndSort(t *testing.T) {
-	rows := fixture()
-	if rows[0].Pane.Session != "alpha" || rows[1].Pane.Session != "main" || rows[2].Pane.Session != "" {
-		t.Fatalf("order: %+v", rows)
-	}
-}
+func word(r Row) string { return Classify(r, map[string]Seen{"s": {Seq: 1, At: t0}}, t0).Word }
 
-func TestRenderNarrowList(t *testing.T) {
-	seen := map[string]Seen{"s1": {Seq: 5, At: t0}, "s2": {Seq: 9, At: t0}, "s3": {Seq: 1, At: t0.Add(-20 * time.Second)}}
-	rows := fixture()
-	items := tree(rows, map[string]bool{}, map[string]int{"s:s1": 0}, t0)
-	sel := -1
-	for i, it := range items {
-		if it.key == "s:s1" {
-			sel = i
+func TestClassify(t *testing.T) {
+	cases := []struct {
+		want string
+		r    Row
+	}{
+		{"asks", row("blocked", func(r *record.Record) { r.Blocked = map[string]record.Cause{"x": {Reason: "permission: Bash"}} })},
+		{"fail", row("failed", nil)},
+		{"done", row("awaiting", nil)},
+		{"idle", row("awaiting", func(r *record.Record) { r.LastRequest = ago(6 * time.Minute) })},
+		{"think", row("working", func(r *record.Record) { r.Main = true })},
+		{"tools", row("working", func(r *record.Record) { r.Fg = map[string]record.Fg{"c": {Tool: "Bash", StartedAt: ago(time.Minute)}} })},
+		{"stuck", row("working", func(r *record.Record) { r.Fg = map[string]record.Fg{"c": {Tool: "Bash", StartedAt: ago(5 * time.Minute)}} })},
+		{"cmpct", row("working", func(r *record.Record) { r.Compacting = ago(time.Second) })},
+		{"subs", row("background", func(r *record.Record) { r.Subagents = map[string]record.Sub{"a": {Type: "Explore"}} })},
+		{"waits", row("background", func(r *record.Record) { r.Background = []record.Bg{{Type: "shell"}} })},
+		{"peer", row("waiting", nil)},
+		// a wakeup due before the cache expires is a safe loop; one after it is a wait
+		{"loop", row("sleeping", func(r *record.Record) { r.LastRequest = ago(0); r.Crons = []record.Cron{{Schedule: "* * * * *"}} })},
+		{"waits", row("sleeping", func(r *record.Record) { r.Crons = []record.Cron{{Schedule: "0 0 1 1 *"}} })},
+	}
+	for _, c := range cases {
+		if got := word(c.r); got != c.want {
+			t.Errorf("%s: got %q want %q", c.r.Rec.State, got, c.want)
 		}
 	}
-	out := ansi.Strip(Render(View{Items: items, Sel: sel, Seen: seen, Now: t0, W: 40, H: 30, Status: "comb live", Filter: "all sessions", AllRows: rows}))
-	for _, want := range []string{
-		"pulse", "all sessions",
-		"alpha:1 edit", "main:2 pulse test", "elsewhere",
-		"scratchpad", "asks: permission: Bash", "no heartbeat for 20s",
-		"ping -c 30 127.0.0.1", "4m00",
-		"sleep 40",
-		"*/5 * * * *",
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("missing %q in\n%s", want, out)
-		}
+	stale := Classify(row("working", nil), map[string]Seen{"s": {Seq: 1, At: t0.Add(-20 * time.Second)}}, t0)
+	if stale.Word != "lost" || !stale.Needs {
+		t.Errorf("stale: %+v", stale)
 	}
-	if strings.Count(out, "▌") != 2 {
-		t.Errorf("a two-line cursor expected:\n%s", out)
-	}
-	if n := strings.Count(out, "\n") + 1; n != 30 {
-		t.Errorf("%d lines, want 30", n)
+	// an unbounded wait grows into needing a look
+	old := row("background", func(r *record.Record) { r.Background = []record.Bg{{Type: "shell"}}; r.Since = ago(20 * time.Minute) })
+	if !Classify(old, nil, t0).Needs {
+		t.Error("an old wait should need a look")
 	}
 }
 
-// The screen's shape holds still while sessions churn: same line count, same width, every frame.
-func TestDemoKeepsTheLayoutFixed(t *testing.T) {
-	for _, size := range [][2]int{{30, 40}, {24, 12}, {100, 40}} {
-		m := newModel("demo")
-		m.demo = NewSim(t0)
+func TestListLaysOutWindowsAgentsAndCounts(t *testing.T) {
+	a := row("blocked", func(r *record.Record) {
+		r.Session = "a"
+		r.Blocked = map[string]record.Cause{"x": {Reason: "permission: Bash"}}
+		r.Context = &record.Context{Tokens: 230_000, Window: 1_000_000}
+		r.Subagents = map[string]record.Sub{"1": {Model: "claude-sonnet-5-5"}, "2": {Model: "claude-sonnet-5-5"}, "3": {Model: "fable"}}
+		r.Background = []record.Bg{{Type: "shell"}}
+	})
+	a.Pane.Name, a.Pane.Active, a.Pane.WindowActive = "api", true, true
+	b := row("awaiting", func(r *record.Record) { r.Session = "b"; r.Cwd = "/x/web"; r.LastRequest = ago(time.Hour) })
+	b.Pane.Window, b.Pane.WindowName = 2, "web"
+	seen := map[string]Seen{"a": {Seq: 1, At: t0}, "b": {Seq: 1, At: t0}}
+	lines := List([]Row{a, b}, seen, t0, "a", 40)
+	var got []string
+	for _, l := range lines {
+		got = append(got, ansi.Strip(l.Text))
+		if w := ansi.StringWidth(l.Text); w != 40 {
+			t.Errorf("width %d: %q", w, ansi.Strip(l.Text))
+		}
+	}
+	all := strings.Join(got, "\n")
+	for _, want := range []string{"▸1 w", "└ 0 api", "! asks", "23%", "shells    1", "subagents 2 sonnet 1 fable", "2 web", "◇ idle", "cold"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("missing %q in\n%s", want, all)
+		}
+	}
+	if len(lines) != 8 { // two windows, each a heading and one agent of three lines
+		t.Errorf("%d lines\n%s", len(lines), all)
+	}
+}
+
+func TestRenderFillsTheScreenExactly(t *testing.T) {
+	m := newModel("s")
+	m.apply(snapMsg{recs: []record.Record{row("working", func(r *record.Record) { r.Main = true }).Rec},
+		panes: map[string]tmux.Pane{"%1": {ID: "%1", Session: "0", Window: 1}}, at: t0})
+	for _, size := range [][2]int{{30, 16}, {40, 50}, {90, 30}} {
 		m.w, m.h = size[0], size[1]
-		for s := range 600 { // ten simulated minutes
-			m.Update(tickMsg(t0.Add(time.Duration(s) * refresh)))
-			if s%10 == 0 {
-				m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
-				m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-			}
-			out := m.View().Content
-			lines := strings.Split(out, "\n")
-			if len(lines) != size[1] {
-				t.Fatalf("%v step %d: %d lines", size, s, len(lines))
-			}
-			for i, l := range lines {
-				if w := ansi.StringWidth(l); w != size[0] {
-					t.Fatalf("%v step %d line %d: width %d\n%s", size, s, i, w, ansi.Strip(out))
-				}
+		out := strings.Split(m.Render(), "\n")
+		if len(out) != size[1] {
+			t.Fatalf("%v: %d lines", size, len(out))
+		}
+		for _, l := range out {
+			if w := ansi.StringWidth(l); w != size[0] {
+				t.Fatalf("%v: width %d: %q", size, w, ansi.Strip(l))
 			}
 		}
 	}
 }
 
-func TestDur(t *testing.T) {
-	for d, want := range map[time.Duration]string{12 * time.Second: "12s", 2*time.Minute + 5*time.Second: "2m05", 12 * time.Minute: "12m", 65 * time.Minute: "1h05"} {
-		if got := dur(d); got != want {
-			t.Errorf("%v: got %q want %q", d, got, want)
-		}
+func TestNewer(t *testing.T) {
+	if !newer("2.1.322", "2.1.99") || newer("2.1.99", "2.1.322") || newer("2.1.3", "2.1.3") || !newer("2.1.3", "") {
+		t.Fatal("version order")
 	}
 }
 
@@ -124,11 +135,11 @@ func luminance(hex string) float64 {
 	return 0.2126*c[0] + 0.7152*c[1] + 0.0722*c[2]
 }
 
-func TestColoursMeetAAA(t *testing.T) {
+func TestTextColoursMeetAAA(t *testing.T) {
 	bg := luminance(Background)
-	for _, fg := range []string{Red, Amber, Green, Dim} {
-		if r := (luminance(fg) + 0.05) / (bg + 0.05); r < 7 {
-			t.Errorf("%s on %s: %.2f:1", fg, Background, r)
+	for _, c := range append([]string{Red, Amber, Green, Text, Dim, Current, TbName, PaneTag}, windowColours...) {
+		if r := (luminance(c) + 0.05) / (bg + 0.05); r < 7 {
+			t.Errorf("%s on %s: %.2f:1", c, Background, r)
 		}
 	}
 }

@@ -7,27 +7,28 @@ import (
 	"strings"
 )
 
-// Name is the pane's tmux-bridge name (@tb_name), empty when it has none.
+// Pane is one tmux pane. Name is its tmux-bridge name (@tb_name) and Tag its pane tag (@pane_tag),
+// empty when unset. Active is true for the active pane of its window; WindowActive for the active
+// window of its session.
 type Pane struct {
-	ID, Session, WindowName, Name string
-	Window                        int
+	ID, Session, WindowName, Name, Tag string
+	Window, Index                      int
+	Active, WindowActive               bool
 }
 
-const format = "#{pane_id}\t#{session_name}\t#{window_index}\t#{window_name}\t#{@tb_name}"
+const format = "#{pane_id}\t#{session_name}\t#{window_index}\t#{window_name}\t#{pane_index}\t#{pane_active}\t#{window_active}\t#{@tb_name}\t#{@pane_tag}"
 
 func parsePanes(out string) map[string]Pane {
 	panes := map[string]Pane{}
 	for _, line := range strings.Split(out, "\n") {
-		f := strings.SplitN(line, "\t", 5)
-		if len(f) < 4 {
+		f := strings.Split(line, "\t")
+		if len(f) < 9 {
 			continue
 		}
 		w, _ := strconv.Atoi(f[2])
-		p := Pane{ID: f[0], Session: f[1], Window: w, WindowName: f[3]}
-		if len(f) == 5 {
-			p.Name = f[4]
-		}
-		panes[f[0]] = p
+		i, _ := strconv.Atoi(f[4])
+		panes[f[0]] = Pane{ID: f[0], Session: f[1], Window: w, WindowName: f[3], Index: i,
+			Active: f[5] == "1", WindowActive: f[6] == "1", Name: f[7], Tag: f[8]}
 	}
 	return panes
 }

@@ -185,12 +185,12 @@ var modelColour = map[string]string{"fable": "#ff87d7", "opus": "#d787ff", "sonn
 
 var modelLetter = map[string]string{"fable": "F", "opus": "O", "sonnet": "S", "haiku": "H", "default": "·"}
 
-// workMarks is what an agent has running: ">_2" for shells, and a robot with one letter per
+// workMarks is what an agent has running: a terminal glyph and count for shells, and a robot glyph with one letter per
 // subagent by model (H S F O), or counts by model once there are more than five.
 func workMarks(rec record.Record) string {
 	var parts []string
 	if n := shells(rec); n > 0 {
-		parts = append(parts, dim.Render(">_")+text.Render(strconv.Itoa(n)))
+		parts = append(parts, dim.Render("\uf489 ")+text.Render(strconv.Itoa(n)))
 	}
 	var models []string
 	for _, id := range byStart(rec.Subagents, func(s record.Sub) int64 { return s.StartedAt }) {
@@ -220,7 +220,7 @@ func workMarks(rec record.Record) string {
 				b.WriteString(fg(modelColour[k]).Render(modelLetter[k] + strconv.Itoa(n[k])))
 			}
 		}
-		parts = append(parts, "🤖"+b.String())
+		parts = append(parts, dim.Render("\U000f06a9 ")+b.String())
 	}
 	if len(parts) == 0 {
 		return ""

@@ -160,8 +160,9 @@ async function publishOnce($: EngineInterface) {
   }
 }
 
-const KEEPALIVE = 'pulse keepalive: you are waiting on your own background work and the prompt cache is about to ' +
-  'expire. Do nothing else: reply with the single word ok.'
+const KEEPALIVE = 'pulse keepalive: your prompt cache is about to expire while you wait on your own background work. ' +
+  'Check each running shell, monitor and subagent and say in one line each whether it is still progressing, ' +
+  'hung, or waiting on the person (a prompt or confirmation). Start nothing new and stop nothing.'
 
 // Mutate the lanes, then publish without waiting (the queue keeps order); a new blocker also
 // republishes once its debounce has passed.

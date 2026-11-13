@@ -44,6 +44,8 @@ type model struct {
 	w, h   int
 	now    time.Time
 	popup  bool // enter jumps and quits; a sidebar stays
+	width  int  // as a sidebar, the width to hold: the layout engine widens it as panes close; 0 for none
+	pane   string // its own pane
 	jump   string
 	note   string
 	noteAt time.Time
@@ -249,6 +251,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
+		if m.width > 0 && m.pane != "" && msg.Width != m.width {
+			socket, pane, width := m.socket, m.pane, m.width
+			return m, func() tea.Msg { _ = tmux.Resize(socket, pane, width); return nil }
+		}
 	case tickMsg:
 		m.now = time.Time(msg)
 		m.expire()
@@ -372,9 +378,9 @@ func (m *model) Render() string {
 
 // Run shows the sidebar until q. Enter or a click moves this client to the session's pane; as a
 // popup it then quits.
-func Run(popup bool) error {
+func Run(popup bool, width int) error {
 	m := newModel(record.Socket(os.Getenv("TMUX")))
-	m.popup = popup
+	m.popup, m.width, m.pane = popup, width, os.Getenv("TMUX_PANE")
 	p := tea.NewProgram(m)
 	c, err := source.Client()
 	if err != nil {

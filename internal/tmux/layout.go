@@ -113,3 +113,9 @@ func ToggleSidebar(socket, command string, width int, all bool) error {
 	}
 	return nil
 }
+
+// Resize sets a pane's width.
+func Resize(socket, pane string, width int) error {
+	_, err := run(socket, "resize-pane", "-t", pane, "-x", fmt.Sprint(width))
+	return err
+}

@@ -15,7 +15,7 @@ import (
 	"pulse/internal/tui"
 )
 
-const usage = "usage: pulse tui [--popup] | pulse sidebar [--all] [--width N] | pulse colours | pulse tab <tmux socket> <pane id>..."
+const usage = "usage: pulse tui [--popup | --sidebar WIDTH] | pulse sidebar [--all] [--width N] | pulse colours | pulse tab <tmux socket> <pane id>..."
 
 func main() {
 	if len(os.Args) < 2 {
@@ -26,7 +26,11 @@ func main() {
 	case "tab":
 		fmt.Print(tab(os.Args[2:]))
 	case "tui":
-		if err := tui.Run(slices.Contains(os.Args[2:], "--popup")); err != nil {
+		width := 0 // --sidebar N: hold the pane at N columns
+		if i := slices.Index(os.Args, "--sidebar"); i > 0 && i+1 < len(os.Args) {
+			width, _ = strconv.Atoi(os.Args[i+1])
+		}
+		if err := tui.Run(slices.Contains(os.Args[2:], "--popup"), width); err != nil {
 			fmt.Fprintln(os.Stderr, "pulse:", err)
 			os.Exit(1)
 		}
@@ -40,7 +44,7 @@ func main() {
 			width, err = strconv.Atoi(os.Args[i+1])
 			fail(err)
 		}
-		fail(tmux.ToggleSidebar(socket(), exe+" tui", width, slices.Contains(os.Args[2:], "--all")))
+		fail(tmux.ToggleSidebar(socket(), fmt.Sprintf("%s tui --sidebar %d", exe, width), width, slices.Contains(os.Args[2:], "--all")))
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)

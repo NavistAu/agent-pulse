@@ -43,8 +43,8 @@ type model struct {
 	listAt int                 // the screen row the list starts on
 	w, h   int
 	now    time.Time
-	popup  bool // enter jumps and quits; a sidebar stays
-	width  int  // as a sidebar, the width to hold: the layout engine widens it as panes close; 0 for none
+	popup  bool   // enter jumps and quits; a sidebar stays
+	width  int    // as a sidebar, the width to hold: the layout engine widens it as panes close; 0 for none
 	pane   string // its own pane
 	jump   string
 	note   string

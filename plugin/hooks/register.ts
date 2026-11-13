@@ -162,17 +162,32 @@ async function publishOnce($: EngineInterface) {
 }
 
 // The name other agents send to (SendMessage `to`), from Claude Code's session registry: set by /rename
-// or --name, else derived from the folder. shortcut: the registry's format is undocumented; read
+// or --name, else derived from the folder. The registry file is found by this session's id and then
+// re-read each heartbeat, so a /rename shows. shortcut: the registry's format is undocumented; read
 // the engine's own once it exposes the session's name.
+let registryFile: string | undefined
+
 async function ownAddress($: EngineInterface): Promise<string | undefined> {
-  const pid = await $.env.get('CLAUDE_PID')
-  const dir = await $.env.get('CLAUDE_CONFIG_DIR') || `${await $.env.get('HOME')}/.claude`
-  if (!pid) return undefined
-  const text = await $.fs.read(`${dir}/sessions/${pid}.json`).catch(() => undefined)
-  try {
-    const name = text ? (JSON.parse(text) as { name?: unknown }).name : undefined
-    return typeof name === 'string' ? name : undefined
-  } catch { return undefined }
+  const id = await $.session.id()
+  const read = async (path: string) => {
+    const text = await $.fs.read(path).catch(() => undefined)
+    try {
+      const v = text ? JSON.parse(text) as { name?: unknown; sessionId?: unknown } : undefined
+      return v?.sessionId === id && typeof v.name === 'string' ? v.name : undefined
+    } catch { return undefined }
+  }
+  if (registryFile) {
+    const name = await read(registryFile)
+    if (name) return name
+  }
+  const dir = `${await $.env.get('CLAUDE_CONFIG_DIR') || `${await $.env.get('HOME')}/.claude`}/sessions`
+  for (const e of await $.fs.list(dir).catch(() => [])) {
+    if (e.kind !== 'file' || !e.name.endsWith('.json')) continue
+    const name = await read(`${dir}/${e.name}`)
+    if (name) { registryFile = `${dir}/${e.name}`; return name }
+  }
+  registryFile = undefined
+  return undefined
 }
 
 const KEEPALIVE = 'pulse keepalive: your prompt cache is about to expire while you wait on your own background work. ' +

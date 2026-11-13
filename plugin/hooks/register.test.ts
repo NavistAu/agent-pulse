@@ -35,6 +35,7 @@ function stubEngine(on: On, env: Record<string, string> = {}) {
   on('session.compact', async () => { await held; return { messages: [{ role: 'user', text: 'summary', toolUses: [] }] } as never })
   on('fs.write', ($, e) => { files[e.path] = e.text; writes.push(e.path); return { value: undefined } })
   on('fs.read', ($, e) => e.path in files ? { value: files[e.path]! } : { deny: 'missing' })
+  on('fs.list', ($, e) => ({ value: Object.keys(files).filter(p => p.startsWith(e.path + '/')).map(p => ({ name: p.slice(e.path!.length + 1), kind: 'file' as const, size: 1 })) }))
   on('process.run', async ($, e) => {
     runs.push([...e.argv])
     timeouts.push([e.argv[0]!, e.init?.timeoutMs])
@@ -391,4 +392,15 @@ test('the cache lifetime follows ENABLE_PROMPT_CACHING_1H, and FORCE_PROMPT_CACH
   const s = stubEngine(on, { ENABLE_PROMPT_CACHING_1H: '1' })
   await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
   expect((await s.look()).cacheTtl).toBe(3_600_000)
+})
+
+test('the record carries the name other agents message the session by, found in the registry by session id', async ($, on) => {
+  const s = stubEngine(on)
+  s.files['/h/.claude/sessions/77.json'] = JSON.stringify({ sessionId: 'other', name: 'not-me' })
+  s.files['/h/.claude/sessions/88.json'] = JSON.stringify({ sessionId: 's1', name: 'claude-9b' })
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  expect((await s.look()).address).toBe('claude-9b')
+  s.files['/h/.claude/sessions/88.json'] = JSON.stringify({ sessionId: 's1', name: 'renamed' }) // a /rename
+  await s.clock.advance(5000)
+  expect((await s.look()).address).toBe('renamed')
 })

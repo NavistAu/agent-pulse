@@ -30,8 +30,8 @@ var (
 // Backgrounds: the window you are in is tinted, the agent in your pane more; bars sit on BarEmpty.
 // Every text colour keeps 7:1 on all three.
 const (
-	HereWindow = "#121212"
-	HerePane   = "#1c1c1c"
+	HereWindow = "#071a2c" // navy: reads as a tint at a darkness grey cannot, and keeps 7:1
+	HerePane   = "#071a2c"
 	BarEmpty   = "#262626"
 )
 
@@ -147,11 +147,12 @@ func agentLines(r Row, last bool, bar, nameColour string, idle bool, seen map[st
 		branch, stem = "└", " "
 	}
 	treeStyle := faint
+	nameStyleSel := false
 	if r.Pane.Active && r.Pane.WindowActive { // the pane you are in: its tree glyph in your tab's blue
 		treeStyle = current.Bold(true)
 	}
-	if selected { // the window's bar turns amber beside the selected agent; the tree stays
-		bar = amber.Bold(true).Render("▌")
+	if selected { // the selected agent's name is drawn on amber; the tree and bar stay
+		nameStyleSel = true
 	}
 	glyph := st.Style.Render(st.Glyph)
 	if st.Spin != nil {
@@ -175,10 +176,14 @@ func agentLines(r Row, last bool, bar, nameColour string, idle bool, seen map[st
 	segs := " " + shellSeg(rec, ended) + " " + subSeg(rec, ended) + " " + right(dim.Render(since), segTime) + " " +
 		fit(st.Style.Render(st.Word), segState)
 	nw := w - ansi.StringWidth(head) - ansi.StringWidth(segs)
-	first := head + fit(nameStyle.Render(Name(r)), nw) + segs
+	shown := nameStyle.Render(Name(r))
+	if nameStyleSel {
+		shown = lipgloss.NewStyle().Background(lipgloss.Color(Amber)).Foreground(lipgloss.Color(Background)).Bold(true).Render(" " + Name(r) + " ")
+	}
+	first := head + fit(shown, nw) + segs
 
 	in := bar + treeStyle.Render(stem)
-	second := in + burnGlyph(rec.Session) + " "
+	second := in + "  "
 	if !ended {
 		mark := ""
 		if b := behind(rec.Version); b > 0 {
@@ -188,7 +193,7 @@ func agentLines(r Row, last bool, bar, nameColour string, idle bool, seen map[st
 		half := room / 2
 		second += cacheBar(rec, st, now, half) + faint.Render("│") + ctxBar(rec, room-half-1) + mark
 	}
-	third := in + "  " + message(r, st, now)
+	third := in + "  " + message(r, st, now, w-ansi.StringWidth(in)-2)
 	return []Line{
 		{Text: fit(first, w), Session: rec.Session},
 		{Text: fit(second, w), Session: rec.Session},
@@ -257,7 +262,7 @@ func subSeg(rec record.Record, ended bool) string {
 }
 
 // message is line 3: what lines 1 and 2 cannot say, else the session's title.
-func message(r Row, st Status, now time.Time) string {
+func message(r Row, st Status, now time.Time, w int) string {
 	rec := r.Rec
 	say := func(s string) string { return st.Style.Render(s) }
 	switch st.Word {
@@ -270,9 +275,13 @@ func message(r Row, st Status, now time.Time) string {
 			if what == "" {
 				what = f.Command
 			}
-			limit := callLimit(f, rec)
-			clock := fmt.Sprintf("%s/%s", dur(now.Sub(time.UnixMilli(f.StartedAt))), dur(limit))
-			return st.Style.Render(f.Tool+" "+clock) + dim.Render(" "+what)
+			// The time it has left of its timeout underlines the words, shrinking to the middle.
+			left := 1 - float64(now.Sub(time.UnixMilli(f.StartedAt)))/float64(callLimit(f, rec))
+			colour := Dim
+			if st.Word == "stuck" {
+				colour = Amber
+			}
+			return underline(fit(st.Style.Render(toolGlyph(f.Tool)+" ")+text.Render(what), w), left, colour)
 		}
 	case "waits", "miss":
 		return say(strings.Replace(st.Detail, "; the cache", " · cache", 1))
@@ -281,24 +290,6 @@ func message(r Row, st Status, now time.Time) string {
 	}
 	return faint.Render(rec.Title)
 }
-
-// burnGlyph is one block whose height is the agent's spend rate now: a glance at who is burning.
-func burnGlyph(id string) string {
-	b := BurnOf(id)
-	if len(b) == 0 || b[len(b)-1] <= 0 {
-		return " "
-	}
-	v := b[len(b)-1]
-	blocks := []rune("▁▂▃▄▅▆▇█")
-	i := max(0, min(len(blocks)-1, int(v/burnScale*float64(len(blocks)-1))))
-	s := dim
-	if v > burnScale/2 {
-		s = amber
-	}
-	return s.Render(string(blocks[i]))
-}
-
-const burnScale = 1.0 // dollars a minute that fills the burn glyph
 
 // behind is how many patch releases a version trails the newest seen ("2.1.322" vs "2.1.325": 3).
 func behind(v string) int {
@@ -377,4 +368,36 @@ func plural(k int) string {
 		return ""
 	}
 	return "s"
+}
+
+// toolGlyph stands for a tool on the message line, where its name would cost a word.
+func toolGlyph(tool string) string {
+	switch tool {
+	case "Bash":
+		return shellGlyph
+	case "Read", "Grep", "Glob":
+		return "\uf002" // nf-fa-search
+	case "Edit", "Write", "NotebookEdit":
+		return "\uf040" // nf-fa-pencil
+	case "WebFetch", "WebSearch":
+		return "\uf0ac" // nf-fa-globe
+	}
+	return "\uf013" // nf-fa-cog
+}
+
+// underline marks the middle f (0–1) of a line with an underline in colour, shrinking toward the
+// middle as f falls.
+func underline(line string, f float64, colour string) string {
+	w := ansi.StringWidth(line)
+	n := max(0, min(w, int(f*float64(w)+0.5)))
+	from := (w - n) / 2
+	buf := uv.NewScreenBuffer(w, 1)
+	uv.NewStyledString(line).Draw(buf, buf.Bounds())
+	for x := from; x < from+n; x++ {
+		if c := buf.CellAt(x, 0); c != nil {
+			c.Style.Underline = uv.UnderlineStyleSingle
+			c.Style.UnderlineColor = lipgloss.Color(colour)
+		}
+	}
+	return buf.Render()
 }

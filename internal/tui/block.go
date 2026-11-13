@@ -116,7 +116,7 @@ func windowLines(rows []Row, multi bool, seen map[string]Seen, now time.Time, se
 // information always sits in its own place, shown dim at zero rather than left out.
 const (
 	segShells = 4 // terminal glyph, space, count
-	segSubs   = 7 // robot glyph, space, five model letters (or a count)
+	segSubs   = 5 // a robot per subagent, coloured by model (or a count past five)
 	segTime   = 4
 	segState  = 5
 )
@@ -142,12 +142,8 @@ func agentLines(r Row, last bool, bar, nameColour string, idle bool, seen map[st
 		branch, stem = "└", " "
 	}
 	treeStyle := faint
-	if selected {
-		treeStyle = amber.Bold(true)
-		branch, stem = "▶", "┃"
-		if last {
-			stem = "┃"
-		}
+	if selected { // the window's bar turns amber beside the selected agent; the tree stays
+		bar = amber.Bold(true).Render("▌")
 	}
 	glyph := st.Style.Render(st.Glyph)
 	if st.Spin != nil {
@@ -182,7 +178,7 @@ func agentLines(r Row, last bool, bar, nameColour string, idle bool, seen map[st
 		}
 		room := w - ansi.StringWidth(second) - ansi.StringWidth(mark)
 		half := room / 2
-		second += cacheBar(rec, st, now, half) + ctxBar(rec, room-half) + mark
+		second += cacheBar(rec, st, now, half) + faint.Render("│") + ctxBar(rec, room-half-1) + mark
 	}
 	third := in + "  " + message(r, st)
 	return []Line{
@@ -192,10 +188,9 @@ func agentLines(r Row, last bool, bar, nameColour string, idle bool, seen map[st
 	}
 }
 
-// Models by letter and colour (7:1 on Background).
+// Model colours (7:1 on Background).
 var (
 	modelColour = map[string]string{"fable": "#ff87d7", "opus": "#d787ff", "sonnet": "#5fafff", "haiku": "#5fffaf", "default": Dim}
-	modelLetter = map[string]string{"fable": "F", "opus": "O", "sonnet": "S", "haiku": "H", "default": "·"}
 )
 
 const (
@@ -233,12 +228,7 @@ func subSeg(rec record.Record, ended bool) string {
 	if ended || len(models) == 0 {
 		return fit(faint.Render(agentGlyph+" 0"), segSubs)
 	}
-	var b strings.Builder
-	if len(models) <= segSubs-2 {
-		for _, m := range models {
-			b.WriteString(fg(modelColour[m]).Render(modelLetter[m]))
-		}
-	} else {
+	if len(models) > segSubs { // a workflow's worth: the count, in the most common model's colour
 		n := map[string]int{}
 		top := ""
 		for _, m := range models {
@@ -247,9 +237,13 @@ func subSeg(rec record.Record, ended bool) string {
 				top = m
 			}
 		}
-		b.WriteString(text.Render(strconv.Itoa(len(models))) + fg(modelColour[top]).Render(modelLetter[top]))
+		return fit(fg(modelColour[top]).Render(agentGlyph+" "+strconv.Itoa(len(models))), segSubs)
 	}
-	return fit(dim.Render(agentGlyph+" ")+b.String(), segSubs)
+	var b strings.Builder
+	for _, m := range models { // one robot per subagent, in its model's colour
+		b.WriteString(fg(modelColour[m]).Render(agentGlyph))
+	}
+	return fit(b.String(), segSubs)
 }
 
 // message is line 3: what lines 1 and 2 cannot say, else the session's title.
@@ -308,78 +302,62 @@ func behind(v string) int {
 	return 1
 }
 
-// textBar is a bar w cells wide, filled to f from one end (fromRight: anchored at its right end),
-// with text written over it at the far end: dark on the filled part, light on the empty part, as
-// scanline draws its bars.
-func textBar(value string, f float64, w int, fill string, fromRight bool) string {
-	if w < 2 {
-		return ""
+// thinBar is a thin bar w cells wide filled to f, its label and figure outside it at the far end:
+// "cache 58m ━━━━━━─────" anchored at the right (fromRight), "─────━━━━━━ 23% ctx" at the left.
+func thinBar(label, value string, f float64, w int, s lipgloss.Style, fromRight bool) string {
+	words := label + " " + value
+	if fromRight {
+		words = value + " " + label
 	}
-	cells := []rune(strings.Repeat(" ", w))
-	v := []rune(value)
-	for i := range v { // the figure sits at the end away from the anchor
-		p := i
-		if !fromRight {
-			p = w - len(v) + i
-		}
-		if p >= 0 && p < w {
-			cells[p] = v[i]
-		}
+	bw := w - len([]rune(words)) - 1
+	if bw < 3 {
+		return fit("", w)
 	}
-	filled := max(0, min(w, int(f*float64(w)+0.5)))
-	var b strings.Builder
-	for i, c := range cells {
-		on := i < filled
-		if fromRight {
-			on = i >= w-filled
-		}
-		st := lipgloss.NewStyle().Background(lipgloss.Color(BarEmpty)).Foreground(lipgloss.Color(Text))
-		if on {
-			st = lipgloss.NewStyle().Background(lipgloss.Color(fill)).Foreground(lipgloss.Color(Background)).Bold(true)
-		}
-		b.WriteString(st.Render(string(c)))
+	filled := max(0, min(bw, int(f*float64(bw)+0.5)))
+	if fromRight {
+		return dim.Render(label+" ") + s.Render(value) + " " + faint.Render(strings.Repeat("─", bw-filled)) + s.Render(strings.Repeat("━", filled))
 	}
-	return b.String()
+	return s.Render(strings.Repeat("━", filled)) + faint.Render(strings.Repeat("─", bw-filled)) + " " + s.Render(value) + dim.Render(" "+label)
 }
 
-// ctxBar grows to the right as the context fills, its percentage at the far right.
+// ctxBar grows from the middle to the right as the context fills.
 func ctxBar(rec record.Record, w int) string {
 	c := rec.Context
 	if c == nil || c.Window == 0 || c.Tokens == 0 {
-		return textBar("·", 0, w, Text, false)
+		return thinBar("ctx", "·", 0, w, dim, false)
 	}
 	f := float64(c.Tokens) / float64(c.Window)
-	fill := Green
+	s := green
 	switch {
 	case f >= 0.9:
-		fill = Red
+		s = red
 	case f >= 0.7:
-		fill = Amber
+		s = amber
 	}
-	return textBar(fmt.Sprintf("%d%%", int(f*100)), f, w, fill, false)
+	return thinBar("ctx", fmt.Sprintf("%d%%", int(f*100)), f, w, s, false)
 }
 
-// cacheBar drains toward the middle as the cache runs out, the time left at the far left.
+// cacheBar drains toward the middle from the left as the cache runs out.
 func cacheBar(rec record.Record, st Status, now time.Time, w int) string {
 	left, ok := cacheLeft(rec, now)
 	switch {
 	case !ok:
-		return textBar("·", 0, w, Dim, true)
+		return thinBar("cache", "·", 0, w, dim, true)
 	case left <= 0:
-		return textBar("cold", 0, w, Dim, true)
+		return thinBar("cache", "cold", 0, w, dim, true)
 	}
 	v := clock(left)
 	if left >= 10*time.Minute {
 		v = dur(left)
 	}
-	fill := Dim
+	s := dim
 	switch {
 	case st.Needs && left < time.Minute:
-		fill = Red
+		s = red.Bold(true)
 	case st.Needs:
-		fill = Amber
+		s = amber
 	}
-	return textBar(v, float64(left)/float64(time.Duration(rec.CacheTTL)*time.Millisecond), w, fill, true)
+	return thinBar("cache", v, float64(left)/float64(time.Duration(rec.CacheTTL)*time.Millisecond), w, s, true)
 }
 
 func plural(k int) string {

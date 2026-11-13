@@ -93,7 +93,6 @@ export function tmuxConf(root: string) {
     `bind -N '[350 Session] pulse popup' C-p display-popup -E -w 90% -h 70% "$PULSE tui --popup"`,
     '',
     `set-hook -g after-new-window[71] "run -b '$PULSE colours'"`,
-    `set-hook -g after-move-window[71] "run -b '$PULSE colours'"`,
     `set-hook -g window-unlinked[71] "run -b '$PULSE colours'"`,
     `run -b "$PULSE colours"`,
     '',

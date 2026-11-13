@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -116,7 +117,7 @@ func windowLines(rows []Row, multi bool, seen map[string]Seen, now time.Time, se
 // information always sits in its own place, shown dim at zero rather than left out.
 const (
 	segShells = 4 // terminal glyph, space, count
-	segSubs   = 5 // a robot per subagent, coloured by model (or a count past five)
+	segSubs   = 7 // a robot, then a model letter per subagent (or counts per model past five)
 	segTime   = 4
 	segState  = 5
 )
@@ -191,6 +192,7 @@ func agentLines(r Row, last bool, bar, nameColour string, idle bool, seen map[st
 // Model colours (7:1 on Background).
 var (
 	modelColour = map[string]string{"fable": "#ff87d7", "opus": "#d787ff", "sonnet": "#5fafff", "haiku": "#5fffaf", "default": Dim}
+	modelLetter = map[string]string{"fable": "F", "opus": "O", "sonnet": "S", "haiku": "H", "default": "·"}
 )
 
 const (
@@ -228,22 +230,23 @@ func subSeg(rec record.Record, ended bool) string {
 	if ended || len(models) == 0 {
 		return fit(faint.Render(agentGlyph+" 0"), segSubs)
 	}
-	if len(models) > segSubs { // a workflow's worth: the count, in the most common model's colour
+	var b strings.Builder
+	if len(models) <= segSubs-2 { // a letter per subagent: H S O F, in its model's colour
+		for _, m := range models {
+			b.WriteString(fg(modelColour[m]).Render(modelLetter[m]))
+		}
+	} else { // a workflow's worth: a count per model, most first ("F20S3")
 		n := map[string]int{}
-		top := ""
 		for _, m := range models {
 			n[m]++
-			if n[m] > n[top] {
-				top = m
-			}
 		}
-		return fit(fg(modelColour[top]).Render(agentGlyph+" "+strconv.Itoa(len(models))), segSubs)
+		keys := sortedKeys(n)
+		sort.SliceStable(keys, func(i, j int) bool { return n[keys[i]] > n[keys[j]] })
+		for _, k := range keys {
+			b.WriteString(fg(modelColour[k]).Render(modelLetter[k] + strconv.Itoa(n[k])))
+		}
 	}
-	var b strings.Builder
-	for _, m := range models { // one robot per subagent, in its model's colour
-		b.WriteString(fg(modelColour[m]).Render(agentGlyph))
-	}
-	return fit(b.String(), segSubs)
+	return fit(dim.Render(agentGlyph+" ")+b.String(), segSubs)
 }
 
 // message is line 3: what lines 1 and 2 cannot say, else the session's title.

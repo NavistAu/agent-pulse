@@ -98,14 +98,13 @@ func windowLines(rows []Row, multi bool, seen map[string]Seen, now time.Time, se
 	if p.ID == "" {
 		label = "elsewhere"
 	}
-	head := bar + " " + nameStyle.Render(label) + " "
-	out := []Line{{Text: shade(head+faint.Render(strings.Repeat("─", max(0, w-ansi.StringWidth(head)))), here)}}
-	for _, r := range rows {
+	out := []Line{{Text: shade(fit(bar+nameStyle.Render(label), w), here)}}
+	for k, r := range rows {
 		bg := here
 		if r.Pane.Active && here != "" {
 			bg = HerePane
 		}
-		for _, l := range agentLines(r, bar, nameColour, idle, seen, now, sel == r.Rec.Session, w) {
+		for _, l := range agentLines(r, k == len(rows)-1, bar, nameColour, idle, seen, now, sel == r.Rec.Session, w) {
 			l.Text = shade(l.Text, bg)
 			out = append(out, l)
 		}
@@ -113,23 +112,42 @@ func windowLines(rows []Row, multi bool, seen map[string]Seen, now time.Time, se
 	return out
 }
 
-// agentLines draws one agent in three lines:
+// Segment widths on an agent's first line. Like a meter's segment display, each piece of
+// information always sits in its own place, shown dim at zero rather than left out.
+const (
+	segShells = 4 // terminal glyph, space, count
+	segSubs   = 7 // robot glyph, space, five model letters (or a count)
+	segTime   = 4
+	segState  = 5
+)
+
+// agentLines draws one agent in three lines, under its window's tree:
 //
-//	⠴ claude          >_1 🤖SSF  tools 54s
-//	▃ Bash: go test ./...
-//	  ctx        45%  cache       59m  ↑1
+//	├⠴ claude         ⌨ 1 ⚙ SSF   54s tools
+//	│  59m ━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 45%
+//	│  Bash: go test ./...
 //
-// Line 1 leads with the state (the one spinner, while any of its work runs, or a still glyph), then
-// the name in its window's colour, what it has running, and the state's word and time. Line 2 says
-// in words what it is doing or why it needs you, under a glyph for its burn rate. Line 3 holds the
-// context and cache bars, their figures written over them, and how far its Claude Code is behind.
-func agentLines(r Row, bar, nameColour string, idle bool, seen map[string]Seen, now time.Time, selected bool, w int) []Line {
+// Line 1: the state (the one spinner while any of its work runs, a still glyph otherwise), the name
+// in its window's colour, shells, subagents by model, the time in the state and the state's word.
+// Line 2: the cache left, draining from the middle to the left, and the context used, growing from
+// the middle to the right, their figures at the far ends; then how far its Claude Code is behind.
+// Line 3: what the other lines cannot say: the request it waits on, the command it runs, what it
+// waits for; otherwise the session's title.
+func agentLines(r Row, last bool, bar, nameColour string, idle bool, seen map[string]Seen, now time.Time, selected bool, w int) []Line {
 	rec := r.Rec
 	st := Classify(r, seen, now)
 	ended := !r.Ended.IsZero()
-	lead := bar
+	branch, stem := "├", "│"
+	if last {
+		branch, stem = "└", " "
+	}
+	treeStyle := faint
 	if selected {
-		lead = amber.Bold(true).Render("▌")
+		treeStyle = amber.Bold(true)
+		branch, stem = "▶", "┃"
+		if last {
+			stem = "┃"
+		}
 	}
 	glyph := st.Style.Render(st.Glyph)
 	if st.Spin != nil {
@@ -149,30 +167,24 @@ func agentLines(r Row, bar, nameColour string, idle bool, seen map[string]Seen, 
 	if ended {
 		since = dur(now.Sub(r.Ended))
 	}
-	tail := " " + st.Style.Render(st.Word) + " " + right(dim.Render(since), 4)
-	work := ""
-	if !ended {
-		work = workMarks(rec)
-	}
-	head := lead + glyph + " "
-	nw := w - ansi.StringWidth(head) - ansi.StringWidth(tail) - ansi.StringWidth(work)
-	if nw < 6 { // too narrow for the marks: the name comes first
-		work, nw = "", w-ansi.StringWidth(head)-ansi.StringWidth(tail)
-	}
-	first := head + fit(nameStyle.Render(Name(r)), nw) + work + tail
+	head := bar + treeStyle.Render(branch) + glyph + " "
+	segs := " " + shellSeg(rec, ended) + " " + subSeg(rec, ended) + " " + right(dim.Render(since), segTime) + " " +
+		fit(st.Style.Render(st.Word), segState)
+	nw := w - ansi.StringWidth(head) - ansi.StringWidth(segs)
+	first := head + fit(nameStyle.Render(Name(r)), nw) + segs
 
-	second := lead + burnGlyph(rec.Session) + " " + message(r, st)
-
-	third := lead + "  "
+	in := bar + treeStyle.Render(stem)
+	second := in + burnGlyph(rec.Session) + " "
 	if !ended {
 		mark := ""
 		if b := behind(rec.Version); b > 0 {
 			mark = amber.Render(fmt.Sprintf(" ↑%d", b))
 		}
-		room := w - ansi.StringWidth(third) - ansi.StringWidth(mark) - 1
+		room := w - ansi.StringWidth(second) - ansi.StringWidth(mark)
 		half := room / 2
-		third += ctxBar(rec, half) + " " + cacheBar(rec, st, now, room-half) + mark
+		second += cacheBar(rec, st, now, half) + ctxBar(rec, room-half) + mark
 	}
+	third := in + "  " + message(r, st)
 	return []Line{
 		{Text: fit(first, w), Session: rec.Session},
 		{Text: fit(second, w), Session: rec.Session},
@@ -181,17 +193,30 @@ func agentLines(r Row, bar, nameColour string, idle bool, seen map[string]Seen, 
 }
 
 // Models by letter and colour (7:1 on Background).
-var modelColour = map[string]string{"fable": "#ff87d7", "opus": "#d787ff", "sonnet": "#5fafff", "haiku": "#5fffaf", "default": Dim}
+var (
+	modelColour = map[string]string{"fable": "#ff87d7", "opus": "#d787ff", "sonnet": "#5fafff", "haiku": "#5fffaf", "default": Dim}
+	modelLetter = map[string]string{"fable": "F", "opus": "O", "sonnet": "S", "haiku": "H", "default": "·"}
+)
 
-var modelLetter = map[string]string{"fable": "F", "opus": "O", "sonnet": "S", "haiku": "H", "default": "·"}
+const (
+	shellGlyph = ""          // nf-oct-terminal
+	agentGlyph = "\U000f06a9" // nf-md-robot
+)
 
-// workMarks is what an agent has running: a terminal glyph and count for shells, and a robot glyph with one letter per
-// subagent by model (H S F O), or counts by model once there are more than five.
-func workMarks(rec record.Record) string {
-	var parts []string
-	if n := shells(rec); n > 0 {
-		parts = append(parts, dim.Render("\uf489 ")+text.Render(strconv.Itoa(n)))
+func shellSeg(rec record.Record, ended bool) string {
+	n := shells(rec)
+	if ended {
+		n = 0
 	}
+	if n == 0 {
+		return fit(faint.Render(shellGlyph+" 0"), segShells)
+	}
+	return fit(dim.Render(shellGlyph+" ")+text.Render(strconv.Itoa(n)), segShells)
+}
+
+// subSeg is a robot and one letter per running subagent, by model (H S F O); past five, the count and
+// the most common model's letter.
+func subSeg(rec record.Record, ended bool) string {
 	var models []string
 	for _, id := range byStart(rec.Subagents, func(s record.Sub) int64 { return s.StartedAt }) {
 		m := rec.Subagents[id].Model
@@ -202,40 +227,38 @@ func workMarks(rec record.Record) string {
 	}
 	if len(models) == 0 {
 		for range rec.Agents {
-			models = append(models, "default")
+			models = append(models, shortModel(rec.Model))
 		}
 	}
-	if len(models) > 0 {
-		var b strings.Builder
-		if len(models) <= 5 {
-			for _, m := range models {
-				b.WriteString(fg(modelColour[m]).Render(modelLetter[m]))
-			}
-		} else {
-			n := map[string]int{}
-			for _, m := range models {
-				n[m]++
-			}
-			for _, k := range sortedKeys(n) {
-				b.WriteString(fg(modelColour[k]).Render(modelLetter[k] + strconv.Itoa(n[k])))
+	if ended || len(models) == 0 {
+		return fit(faint.Render(agentGlyph+" 0"), segSubs)
+	}
+	var b strings.Builder
+	if len(models) <= segSubs-2 {
+		for _, m := range models {
+			b.WriteString(fg(modelColour[m]).Render(modelLetter[m]))
+		}
+	} else {
+		n := map[string]int{}
+		top := ""
+		for _, m := range models {
+			n[m]++
+			if n[m] > n[top] {
+				top = m
 			}
 		}
-		parts = append(parts, dim.Render("\U000f06a9 ")+b.String())
+		b.WriteString(text.Render(strconv.Itoa(len(models))) + fg(modelColour[top]).Render(modelLetter[top]))
 	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return " " + strings.Join(parts, " ")
+	return fit(dim.Render(agentGlyph+" ")+b.String(), segSubs)
 }
 
-// message is line 2: what the agent is doing, or why it needs the person, in words.
+// message is line 3: what lines 1 and 2 cannot say, else the session's title.
 func message(r Row, st Status) string {
 	rec := r.Rec
 	say := func(s string) string { return st.Style.Render(s) }
 	switch st.Word {
 	case "asks":
-		reason := strings.TrimPrefix(strings.TrimPrefix(st.Detail, "asks: "), "permission: ")
-		return say("wants to run " + reason)
+		return say("wants " + strings.TrimPrefix(strings.TrimPrefix(st.Detail, "asks: "), "permission: "))
 	case "tools", "stuck":
 		if len(rec.Fg) > 0 {
 			f := rec.Fg[byStart(rec.Fg, func(f record.Fg) int64 { return f.StartedAt })[0]]
@@ -243,19 +266,14 @@ func message(r Row, st Status) string {
 			if f.Command != "" {
 				s += ": " + f.Command
 			}
-			return say(s)
+			return dim.Render(s)
 		}
-	case "think":
-		return dim.Render("thinking")
-	case "subs":
-		n, _ := subagentCounts(rec)
-		return dim.Render(fmt.Sprintf("its %d subagent%s at work", n, plural(n)))
 	case "waits", "miss":
 		return say(strings.Replace(st.Detail, "; the cache", " · cache", 1))
-	case "done":
-		return say("finished · your turn")
+	case "fail", "lost", "peer", "loop", "check":
+		return say(st.Detail)
 	}
-	return st.Style.Render(st.Detail)
+	return faint.Render(rec.Title)
 }
 
 // burnGlyph is one block whose height is the agent's spend rate now: a glance at who is burning.
@@ -290,24 +308,33 @@ func behind(v string) int {
 	return 1
 }
 
-// textBar is a bar w cells wide filled to f, with label on the left and value on the right written
-// over it: dark text on the filled part, light on the empty part, as scanline draws its bars.
-func textBar(label, value string, f float64, w int, fill string) string {
-	if w < 4 {
+// textBar is a bar w cells wide, filled to f from one end (fromRight: anchored at its right end),
+// with text written over it at the far end: dark on the filled part, light on the empty part, as
+// scanline draws its bars.
+func textBar(value string, f float64, w int, fill string, fromRight bool) string {
+	if w < 2 {
 		return ""
 	}
-	cells := []rune(fit(label, w))
+	cells := []rune(strings.Repeat(" ", w))
 	v := []rune(value)
-	for i := range v {
-		if p := len(cells) - len(v) + i; p >= 0 {
+	for i := range v { // the figure sits at the end away from the anchor
+		p := i
+		if !fromRight {
+			p = w - len(v) + i
+		}
+		if p >= 0 && p < w {
 			cells[p] = v[i]
 		}
 	}
 	filled := max(0, min(w, int(f*float64(w)+0.5)))
 	var b strings.Builder
 	for i, c := range cells {
+		on := i < filled
+		if fromRight {
+			on = i >= w-filled
+		}
 		st := lipgloss.NewStyle().Background(lipgloss.Color(BarEmpty)).Foreground(lipgloss.Color(Text))
-		if i < filled {
+		if on {
 			st = lipgloss.NewStyle().Background(lipgloss.Color(fill)).Foreground(lipgloss.Color(Background)).Bold(true)
 		}
 		b.WriteString(st.Render(string(c)))
@@ -315,10 +342,11 @@ func textBar(label, value string, f float64, w int, fill string) string {
 	return b.String()
 }
 
+// ctxBar grows to the right as the context fills, its percentage at the far right.
 func ctxBar(rec record.Record, w int) string {
 	c := rec.Context
 	if c == nil || c.Window == 0 || c.Tokens == 0 {
-		return textBar("ctx", "·", 0, w, Text)
+		return textBar("·", 0, w, Text, false)
 	}
 	f := float64(c.Tokens) / float64(c.Window)
 	fill := Green
@@ -328,16 +356,17 @@ func ctxBar(rec record.Record, w int) string {
 	case f >= 0.7:
 		fill = Amber
 	}
-	return textBar("ctx", fmt.Sprintf("%d%%", int(f*100)), f, w, fill)
+	return textBar(fmt.Sprintf("%d%%", int(f*100)), f, w, fill, false)
 }
 
+// cacheBar drains toward the middle as the cache runs out, the time left at the far left.
 func cacheBar(rec record.Record, st Status, now time.Time, w int) string {
 	left, ok := cacheLeft(rec, now)
 	switch {
 	case !ok:
-		return textBar("cache", "·", 0, w, Dim)
+		return textBar("·", 0, w, Dim, true)
 	case left <= 0:
-		return textBar("cache", "cold", 0, w, Dim)
+		return textBar("cold", 0, w, Dim, true)
 	}
 	v := clock(left)
 	if left >= 10*time.Minute {
@@ -350,7 +379,7 @@ func cacheBar(rec record.Record, st Status, now time.Time, w int) string {
 	case st.Needs:
 		fill = Amber
 	}
-	return textBar("cache", v, float64(left)/float64(time.Duration(rec.CacheTTL)*time.Millisecond), w, fill)
+	return textBar(v, float64(left)/float64(time.Duration(rec.CacheTTL)*time.Millisecond), w, fill, true)
 }
 
 func plural(k int) string {

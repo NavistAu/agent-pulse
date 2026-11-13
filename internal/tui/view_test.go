@@ -88,7 +88,7 @@ func TestListLaysOutWindowsAgentsAndCounts(t *testing.T) {
 		}
 	}
 	all := strings.Join(got, "\n")
-	for _, want := range []string{"1 w ─", "! api", "\uf489 1 \U000f06a9 SSF", "asks", "wants to run Bash", "ctx", "23%", "cache", "2 web", "◇ web", "idle", "cold"} {
+	for _, want := range []string{"1 w", "▶! api", "\uf489 1", "\U000f06a9 SSF", "asks", "wants Bash", "4:00", "23%", "2 web", "└◇ web", "idle", "cold", "\uf489 0"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("missing %q in\n%s", want, all)
 		}
@@ -207,8 +207,28 @@ func TestBlockAtEveryWidth(t *testing.T) {
 				t.Fatalf("%d: width %d: %q", w, got, ansi.Strip(l.Text))
 			}
 		}
-		if w == 60 && !strings.Contains(ansi.Strip(lines[3].Text), "↑3") {
-			t.Errorf("version behind missing: %q", ansi.Strip(lines[3].Text))
+		if w == 60 && !strings.Contains(ansi.Strip(lines[2].Text), "↑3") {
+			t.Errorf("version behind missing: %q", ansi.Strip(lines[2].Text))
 		}
+	}
+}
+
+// Like a segment display: shells and subagents sit in the same columns on every agent, busy or not.
+func TestSegmentsHoldTheirColumns(t *testing.T) {
+	busy := row("background", func(r *record.Record) {
+		r.Session = "a"
+		r.Background = []record.Bg{{Type: "shell"}}
+		r.Subagents = map[string]record.Sub{"1": {Model: "fable"}}
+	})
+	busy.Pane.Name = "short"
+	quiet := row("awaiting", func(r *record.Record) { r.Session = "b" })
+	quiet.Pane.Name, quiet.Pane.Index = "a-much-longer-name", 1
+	lines := List([]Row{busy, quiet}, map[string]Seen{"a": {Seq: 1, At: t0}, "b": {Seq: 1, At: t0}}, t0, "", 44)
+	col := func(l Line, s string) int {
+		p := ansi.Strip(l.Text)
+		return ansi.StringWidth(p[:strings.Index(p, s)])
+	}
+	if col(lines[1], "") != col(lines[4], "") || col(lines[1], "\U000f06a9") != col(lines[4], "\U000f06a9") {
+		t.Errorf("segments moved:\n%s\n%s", ansi.Strip(lines[1].Text), ansi.Strip(lines[4].Text))
 	}
 }

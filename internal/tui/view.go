@@ -197,7 +197,7 @@ func Classify(r Row, seen map[string]Seen, now time.Time) Status {
 	case "awaiting":
 		// With no reading yet (just loaded), judge by how long it has been finished.
 		if left > 0 || (!hasCache && since < time.Duration(max(rec.CacheTTL, 300_000))*time.Millisecond) {
-			return Status{Word: "done", Glyph: "◆", Style: green.Bold(true), Needs: true, Detail: "done · your turn"}
+			return Status{Word: "done", Glyph: "◆", Style: green.Bold(true), Needs: true, Detail: "finished"}
 		}
 		return Status{Word: "idle", Glyph: "◇", Style: dim, Idle: true, Detail: "idle · cache cold"}
 	case "waiting":

@@ -89,7 +89,7 @@ export function tmuxConf(root: string) {
     `%hidden PULSE="${root}/bin/pulse"`,
     '',
     `bind -N '[250 Window] pulse sidebar' -n C-M-s run -b "$PULSE sidebar"`,
-    `bind -N '[350 Session] pulse sidebar, every window' S run -b "$PULSE sidebar --all"`,
+    `bind -N '[350 Session] pulse sidebar, every window' s run -b "$PULSE sidebar --all"`,
     `bind -N '[350 Session] pulse popup' C-p display-popup -E -w 90% -h 70% "$PULSE tui --popup"`,
     '',
     `set-hook -g after-new-window[71] "run -b '$PULSE colours'"`,

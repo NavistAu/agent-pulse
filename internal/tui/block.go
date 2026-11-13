@@ -192,7 +192,7 @@ func agentLines(r Row, last bool, bar, nameColour string, idle bool, seen map[st
 // Model colours (7:1 on Background).
 var (
 	modelColour = map[string]string{"fable": "#ff87d7", "opus": "#d787ff", "sonnet": "#5fafff", "haiku": "#5fffaf", "default": Dim}
-	modelLetter = map[string]string{"fable": "F", "opus": "O", "sonnet": "S", "haiku": "H", "default": "·"}
+	modelLetter = map[string]string{"fable": "Ⓕ", "opus": "Ⓞ", "sonnet": "Ⓢ", "haiku": "Ⓗ", "default": "○"}
 )
 
 const (

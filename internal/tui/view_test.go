@@ -88,7 +88,7 @@ func TestListLaysOutWindowsAgentsAndCounts(t *testing.T) {
 		}
 	}
 	all := strings.Join(got, "\n")
-	for _, want := range []string{"1 w", "└! api", "cache", "ctx", "\uf489 1", "\U000f06a9 SSF", "asks", "wants Bash", "4:00", "23%", "2 web", "└◇ web", "idle", "cold", "\uf489 0"} {
+	for _, want := range []string{"1 w", "└! api", "cache", "ctx", "\uf489 1", "\U000f06a9 ⓈⓈⒻ", "asks", "wants Bash", "4:00", "23%", "2 web", "└◇ web", "idle", "cold", "\uf489 0"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("missing %q in\n%s", want, all)
 		}

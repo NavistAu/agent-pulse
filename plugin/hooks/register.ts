@@ -135,12 +135,13 @@ async function publishOnce($: EngineInterface) {
   }
   const seq = (published?.seq ?? 0) + 1
   version ??= await $.session.version().then(v => v.version, () => undefined)
+  const address = await ownAddress($)
   const usage = await $.session.usage().catch(() => undefined)
   const model = await $.session.model().catch(() => undefined)
   const rec = record(L, {
     session, cwd, branch, tmux: await paneInfo($), since, seq, cacheTtl: await cacheTtl($), bashTimeout: Number(await $.env.get('BASH_DEFAULT_TIMEOUT_MS')) || 120_000,
     ...(usage ? { startedAt: usage.startedAt, context: usage.context, ...(usage.cost ? { cost: usage.cost.usd } : {}) } : {}),
-    ...(version ? { version } : {}), ...(model ? { model } : {}),
+    ...(version ? { version } : {}), ...(model ? { model } : {}), ...(address ? { address } : {}),
   }, now)
   const reason = state === 'blocked' ? Object.values(rec.blocked)[0]?.reason : undefined
   published = { state, since, seq, ...(reason === undefined ? {} : { toast: reason }) }
@@ -158,6 +159,20 @@ async function publishOnce($: EngineInterface) {
     await $.state.set(LANES, L)
     void $.prompt.submit({ text: KEEPALIVE }).catch(() => {})
   }
+}
+
+// The name other agents send to (SendMessage `to`), from Claude Code's session registry: set by /rename
+// or --name, else derived from the folder. shortcut: the registry's format is undocumented; read
+// the engine's own once it exposes the session's name.
+async function ownAddress($: EngineInterface): Promise<string | undefined> {
+  const pid = await $.env.get('CLAUDE_PID')
+  const dir = await $.env.get('CLAUDE_CONFIG_DIR') || `${await $.env.get('HOME')}/.claude`
+  if (!pid) return undefined
+  const text = await $.fs.read(`${dir}/sessions/${pid}.json`).catch(() => undefined)
+  try {
+    const name = text ? (JSON.parse(text) as { name?: unknown }).name : undefined
+    return typeof name === 'string' ? name : undefined
+  } catch { return undefined }
 }
 
 const KEEPALIVE = 'pulse keepalive: your prompt cache is about to expire while you wait on your own background work. ' +

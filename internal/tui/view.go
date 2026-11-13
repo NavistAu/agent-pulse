@@ -144,13 +144,17 @@ func right(s string, w int) string {
 	return strings.Repeat(" ", w-ansi.StringWidth(s)) + s
 }
 
-// Name is what a session is called: its pane's tag, its pane's tmux-bridge name, or its folder.
+// Name is what a session is called: its pane's tag, its pane's tmux-bridge name, the name other
+// agents message it by, or its folder.
 func Name(r Row) string {
 	if r.Pane.Tag != "" { // the pane's tag (Alt+T) renames it
 		return r.Pane.Tag
 	}
 	if r.Pane.Name != "" {
 		return r.Pane.Name
+	}
+	if r.Rec.Address != "" { // what other agents message it by
+		return r.Rec.Address
 	}
 	return filepath.Base(r.Rec.Cwd)
 }
@@ -391,6 +395,9 @@ func Inspect(r Row, seen map[string]Seen, now time.Time, newest string, burn []f
 	}
 	if r.Pane.Tag != "" {
 		title += " " + fg(PaneTag).Render("❖ "+r.Pane.Tag)
+	}
+	if a := r.Rec.Address; a != "" && a != Name(r) {
+		title += " " + dim.Render("→ "+a)
 	}
 	title += " "
 	out := []string{title + faint.Render(strings.Repeat("─", max(0, w-ansi.StringWidth(title))))}

@@ -69,3 +69,10 @@ To add: session start (age); context fill and window; cost (burn rate is its rat
 Claude Code version; model and effort; per-subagent model counts; task progress (tasks created and
 completed); what a wait is on (monitor, shell, wakeup time, peer) and since when; session name.
 Read by the TUI from tmux: window and pane indexes, window names, `@tb_name` and the bridge tag.
+
+## Later
+
+- tmux-bridge panes: list a window's marked panes that are not Claude sessions (name, kind) and the
+  agents that used them. tb keeps no record of who drove a pane; its view files (`$TMPDIR/tb-views/`,
+  an hour) name the calling pane, or tb could record its caller on the pane.
+- Burn rate: a form that reads at a glance (the single block glyph appeared and vanished unexplained).

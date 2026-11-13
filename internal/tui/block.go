@@ -91,20 +91,21 @@ func windowLines(rows []Row, multi bool, seen map[string]Seen, now time.Time, se
 	if p.WindowActive && p.ID != "" {
 		here = HereWindow
 	}
-	label := fmt.Sprintf("%d %s", p.Window, p.WindowName)
+	idx, label := strconv.Itoa(p.Window), p.WindowName
 	if multi {
 		label = p.Session + ":" + label
 	}
 	if p.ID == "" {
-		label = "elsewhere"
+		idx, label = "?", "elsewhere"
 	}
-	mark := " "
-	if here != "" { // the window you are in
-		mark = current.Bold(true).Render("▸")
+	idxStyle := barStyle.Bold(true)
+	if here != "" { // the window you are in: its number reversed in the corner
+		idxStyle = lipgloss.NewStyle().Background(lipgloss.Color(barColour)).Foreground(lipgloss.Color(Background)).Bold(true)
 	}
-	// The window is a box drawn in its colour with no rows or columns of its own: the heading is its
-	// top edge, its left edge runs down the first column, and the last line closes it.
-	head := barStyle.Render("╭─") + mark + nameStyle.Render(label) + " "
+	// The window is a box drawn in its colour with no rows or columns of its own: its number sits in
+	// the top-left corner, its name on the top edge, its left edge runs down the first column, and the
+	// last line closes it.
+	head := idxStyle.Render(idx) + " " + nameStyle.Render(label) + " "
 	out := []Line{{Text: shade(head+barStyle.Render(strings.Repeat("─", max(0, w-ansi.StringWidth(head)))), here)}}
 	for k, r := range rows {
 		bg := here
@@ -129,7 +130,6 @@ func windowLines(rows []Row, multi bool, seen map[string]Seen, now time.Time, se
 const (
 	segShells = 4 // terminal glyph, space, count
 	segSubs   = 7 // a robot, then a model letter per subagent (or counts per model past five)
-	segTime   = 4
 	segState  = 5
 )
 
@@ -172,13 +172,12 @@ func agentLines(r Row, last bool, bar, nameColour string, idle bool, seen map[st
 	if ended {
 		since = dur(now.Sub(r.Ended))
 	}
-	head := bar + " " + treeStyle.Render(branch) + glyph + " "
-	segs := " " + shellSeg(rec, ended) + " " + subSeg(rec, ended) + " " + right(dim.Render(since), segTime) + " " +
-		fit(st.Style.Render(st.Word), segState)
+	head := bar + treeStyle.Render(branch) + glyph + " "
+	segs := " " + shellSeg(rec, ended) + " " + subSeg(rec, ended) + " " + fit(st.Style.Render(st.Word), segState)
 	nw := w - ansi.StringWidth(head) - ansi.StringWidth(segs)
 	first := head + fit(nameStyle.Render(Name(r)), nw) + segs
 
-	in := bar + " " + treeStyle.Render(stem)
+	in := bar + treeStyle.Render(stem)
 	second := in + "  "
 	if !ended {
 		mark := ""
@@ -189,7 +188,12 @@ func agentLines(r Row, last bool, bar, nameColour string, idle bool, seen map[st
 		half := room / 2
 		second += cacheBar(rec, st, now, half) + faint.Render("│") + ctxBar(rec, room-half-1) + mark
 	}
-	third := in + "  " + message(r, st, now, w-ansi.StringWidth(in)-2)
+	room := w - ansi.StringWidth(in) - 2
+	msg, quiet := message(r, st, now, room)
+	if quiet && st.Spin == nil && since != "" { // nothing to say and nothing running: how long it has sat
+		msg = fit(msg, room-ansi.StringWidth(since)-1) + " " + dim.Render(since)
+	}
+	third := in + "  " + msg
 	return []Line{
 		{Text: fit(first, w), Session: rec.Session},
 		{Text: fit(second, w), Session: rec.Session},
@@ -258,12 +262,13 @@ func subSeg(rec record.Record, ended bool) string {
 }
 
 // message is line 3: what lines 1 and 2 cannot say, else the session's title.
-func message(r Row, st Status, now time.Time, w int) string {
+// quiet is true when it has nothing of its own to say and shows the session's title instead.
+func message(r Row, st Status, now time.Time, w int) (string, bool) {
 	rec := r.Rec
 	say := func(s string) string { return st.Style.Render(s) }
 	switch st.Word {
 	case "asks":
-		return say("wants " + strings.TrimPrefix(strings.TrimPrefix(st.Detail, "asks: "), "permission: "))
+		return say("wants " + strings.TrimPrefix(strings.TrimPrefix(st.Detail, "asks: "), "permission: ")), false
 	case "tools", "stuck":
 		if len(rec.Fg) > 0 {
 			f := rec.Fg[byStart(rec.Fg, func(f record.Fg) int64 { return f.StartedAt })[0]]
@@ -277,14 +282,14 @@ func message(r Row, st Status, now time.Time, w int) string {
 			if st.Word == "stuck" {
 				colour = Amber
 			}
-			return underline(fit(st.Style.Render(toolGlyph(f.Tool)+" ")+text.Render(what), w), left, colour)
+			return underline(fit(st.Style.Render(toolGlyph(f.Tool)+" ")+text.Render(what), w), left, colour), false
 		}
 	case "waits", "miss":
-		return say(strings.Replace(st.Detail, "; the cache", " · cache", 1))
+		return say(strings.Replace(st.Detail, "; the cache", " · cache", 1)), false
 	case "fail", "lost", "peer", "loop", "check":
-		return say(st.Detail)
+		return say(st.Detail), false
 	}
-	return faint.Render(rec.Title)
+	return faint.Render(rec.Title), true
 }
 
 // behind is how many patch releases a version trails the newest seen ("2.1.322" vs "2.1.325": 3).

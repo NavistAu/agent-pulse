@@ -91,6 +91,7 @@ type Record struct {
 	Cost                float64          `json:"cost"` // USD so far
 	Version             string           `json:"version"`
 	Model               string           `json:"model"`
+	Address             string           `json:"address"` // the name other agents message it by
 	Fg                  map[string]Fg    `json:"fg"`
 	Agents              map[string]Agent `json:"agents"`
 	Background          []Bg             `json:"background"`

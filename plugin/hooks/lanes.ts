@@ -226,7 +226,7 @@ export type Meta = {
   since: number; seq: number; cacheTtl: number
   bashTimeout?: number // ms a Bash call runs before it is killed, when it asks for no timeout of its own
   // The session's own figures, absent when the engine would not say.
-  startedAt?: number; context?: { tokens?: number; window: number }; cost?: number; version?: string; model?: string
+  startedAt?: number; context?: { tokens?: number; window: number }; cost?: number; version?: string; model?: string; address?: string
 }
 
 // What comb holds for the session: the spec's record. `calls`, `turns` and `stopped` stay inside.

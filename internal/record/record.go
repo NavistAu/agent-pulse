@@ -8,9 +8,11 @@ import (
 )
 
 type Fg struct {
-	Tool      string `json:"tool"`
-	Command   string `json:"command"`
-	StartedAt int64  `json:"startedAt"`
+	Tool        string `json:"tool"`
+	Command     string `json:"command"`
+	Description string `json:"description"` // what the call says it does (Bash's description)
+	Timeout     int64  `json:"timeout"`     // ms the call asked for; 0 for the session's default
+	StartedAt   int64  `json:"startedAt"`
 }
 
 type Agent struct {
@@ -75,6 +77,7 @@ type Record struct {
 	Since               int64            `json:"since"`
 	LastRequest         int64            `json:"lastRequest"`
 	CacheTTL            int64            `json:"cacheTtl"`
+	BashTimeout         int64            `json:"bashTimeout"` // ms a Bash call without its own timeout may run
 	Seq                 int64            `json:"seq"`
 	Main                bool             `json:"main"`
 	Compacting          int64            `json:"compacting"` // when a compaction began; 0 when none runs

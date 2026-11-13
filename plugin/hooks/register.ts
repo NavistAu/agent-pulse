@@ -138,7 +138,7 @@ async function publishOnce($: EngineInterface) {
   const usage = await $.session.usage().catch(() => undefined)
   const model = await $.session.model().catch(() => undefined)
   const rec = record(L, {
-    session, cwd, branch, tmux: await paneInfo($), since, seq, cacheTtl: await cacheTtl($),
+    session, cwd, branch, tmux: await paneInfo($), since, seq, cacheTtl: await cacheTtl($), bashTimeout: Number(await $.env.get('BASH_DEFAULT_TIMEOUT_MS')) || 120_000,
     ...(usage ? { startedAt: usage.startedAt, context: usage.context, ...(usage.cost ? { cost: usage.cost.usd } : {}) } : {}),
     ...(version ? { version } : {}), ...(model ? { model } : {}),
   }, now)

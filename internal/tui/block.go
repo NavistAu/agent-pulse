@@ -99,7 +99,11 @@ func windowLines(rows []Row, multi bool, seen map[string]Seen, now time.Time, se
 	if p.ID == "" {
 		label = "elsewhere"
 	}
-	out := []Line{{Text: shade(fit(bar+nameStyle.Render(label), w), here)}}
+	mark := " "
+	if here != "" { // the window you are in
+		mark = current.Bold(true).Render("▸")
+	}
+	out := []Line{{Text: shade(fit(bar+mark+nameStyle.Render(label), w), here)}}
 	for k, r := range rows {
 		bg := here
 		if r.Pane.Active && here != "" {
@@ -143,6 +147,9 @@ func agentLines(r Row, last bool, bar, nameColour string, idle bool, seen map[st
 		branch, stem = "└", " "
 	}
 	treeStyle := faint
+	if r.Pane.Active && r.Pane.WindowActive { // the pane you are in: its tree glyph in your tab's blue
+		treeStyle = current.Bold(true)
+	}
 	if selected { // the window's bar turns amber beside the selected agent; the tree stays
 		bar = amber.Bold(true).Render("▌")
 	}
@@ -181,7 +188,7 @@ func agentLines(r Row, last bool, bar, nameColour string, idle bool, seen map[st
 		half := room / 2
 		second += cacheBar(rec, st, now, half) + faint.Render("│") + ctxBar(rec, room-half-1) + mark
 	}
-	third := in + "  " + message(r, st)
+	third := in + "  " + message(r, st, now)
 	return []Line{
 		{Text: fit(first, w), Session: rec.Session},
 		{Text: fit(second, w), Session: rec.Session},
@@ -250,7 +257,7 @@ func subSeg(rec record.Record, ended bool) string {
 }
 
 // message is line 3: what lines 1 and 2 cannot say, else the session's title.
-func message(r Row, st Status) string {
+func message(r Row, st Status, now time.Time) string {
 	rec := r.Rec
 	say := func(s string) string { return st.Style.Render(s) }
 	switch st.Word {
@@ -259,11 +266,13 @@ func message(r Row, st Status) string {
 	case "tools", "stuck":
 		if len(rec.Fg) > 0 {
 			f := rec.Fg[byStart(rec.Fg, func(f record.Fg) int64 { return f.StartedAt })[0]]
-			s := f.Tool
-			if f.Command != "" {
-				s += ": " + f.Command
+			what := f.Description // what the call says it does; a command's head says little
+			if what == "" {
+				what = f.Command
 			}
-			return dim.Render(s)
+			limit := callLimit(f, rec)
+			clock := fmt.Sprintf("%s/%s", dur(now.Sub(time.UnixMilli(f.StartedAt))), dur(limit))
+			return st.Style.Render(f.Tool+" "+clock) + dim.Render(" "+what)
 		}
 	case "waits", "miss":
 		return say(strings.Replace(st.Detail, "; the cache", " · cache", 1))

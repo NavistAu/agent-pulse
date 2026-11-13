@@ -1,5 +1,5 @@
 export type Call = { tool: string; key: string; agent: string; turn: string; startedAt: number } // key: hash of the canonical input
-export type Fg = { tool: string; command?: string; startedAt: number; turn: string }
+export type Fg = { tool: string; command?: string; description?: string; timeout?: number; startedAt: number; turn: string } // timeout: ms the call asked for
 export type AgentRun = { type: string; description: string; startedAt: number; turn: string }
 export type BgTask = {
   id: string; type: string; status: string; description: string

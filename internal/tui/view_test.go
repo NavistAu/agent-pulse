@@ -232,3 +232,25 @@ func TestSegmentsHoldTheirColumns(t *testing.T) {
 		t.Errorf("segments moved:\n%s\n%s", ansi.Strip(lines[1].Text), ansi.Strip(lines[4].Text))
 	}
 }
+
+func TestStuckIsMostOfTheCallsOwnTimeout(t *testing.T) {
+	call := func(d time.Duration, timeout int64) Row {
+		return row("working", func(r *record.Record) {
+			r.BashTimeout = 600_000
+			r.Fg = map[string]record.Fg{"c": {Tool: "Bash", StartedAt: ago(d), Timeout: timeout}}
+		})
+	}
+	for _, c := range []struct {
+		r    Row
+		want string
+	}{
+		{call(5*time.Minute, 0), "tools"},       // half the session's 10m default
+		{call(9*time.Minute, 0), "stuck"},       // past 80% of it
+		{call(5*time.Minute, 300_000), "stuck"}, // all of its own 5m
+		{call(20*time.Minute, 3_600_000), "tools"},
+	} {
+		if got := word(c.r); got != c.want {
+			t.Errorf("%v: got %s want %s", c.r.Rec.Fg, got, c.want)
+		}
+	}
+}

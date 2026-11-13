@@ -78,7 +78,12 @@ export function callStart(l: Lanes, id: string, agent: string, tool: string, inp
     return
   }
   const command = field(input, 'command')
-  l.fg[id] = { tool, ...(typeof command === 'string' ? { command } : {}), startedAt: now, turn }
+  const description = field(input, 'description')
+  const timeout = field(input, 'timeout')
+  l.fg[id] = {
+    tool, ...(typeof command === 'string' ? { command } : {}), ...(typeof description === 'string' ? { description } : {}),
+    ...(typeof timeout === 'number' ? { timeout } : {}), startedAt: now, turn,
+  }
   if (tool === 'AskUserQuestion') l.blocked[id] = { reason: 'question', agent, turn, visibleAt: now + DEBOUNCE }
   if (tool === 'ExitPlanMode') l.blocked[id] = { reason: 'plan', agent, turn, visibleAt: now + DEBOUNCE }
 }
@@ -219,6 +224,7 @@ export type Meta = {
   session: string; cwd: string; branch: string
   tmux: { socket: string; pane: string } | null
   since: number; seq: number; cacheTtl: number
+  bashTimeout?: number // ms a Bash call runs before it is killed, when it asks for no timeout of its own
   // The session's own figures, absent when the engine would not say.
   startedAt?: number; context?: { tokens?: number; window: number }; cost?: number; version?: string; model?: string
 }

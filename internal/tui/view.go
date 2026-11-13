@@ -144,8 +144,11 @@ func right(s string, w int) string {
 	return strings.Repeat(" ", w-ansi.StringWidth(s)) + s
 }
 
-// Name is what a session is called: its pane's tmux-bridge name, or its folder.
+// Name is what a session is called: its pane's tag, its pane's tmux-bridge name, or its folder.
 func Name(r Row) string {
+	if r.Pane.Tag != "" { // the pane's tag (Alt+T) renames it
+		return r.Pane.Tag
+	}
 	if r.Pane.Name != "" {
 		return r.Pane.Name
 	}
@@ -238,10 +241,12 @@ func Classify(r Row, seen map[string]Seen, now time.Time) Status {
 		case rec.Compacting > 0:
 			return Status{Word: "cmpct", Style: amber, Spin: mainFrames, Detail: "compacting the conversation"}
 		case len(rec.Fg) > 0:
-			oldest := rec.Fg[byStart(rec.Fg, func(f record.Fg) int64 { return f.StartedAt })[0]]
-			if d := age(oldest.StartedAt, now); d > longCall {
-				return Status{Word: "stuck", Style: amber.Bold(true), Spin: mainFrames, Needs: true,
-					Detail: oldest.Tool + " running " + dur(d)}
+			for _, id := range byStart(rec.Fg, func(f record.Fg) int64 { return f.StartedAt }) {
+				f := rec.Fg[id]
+				if d, limit := age(f.StartedAt, now), callLimit(f, rec); d > limit*stuckAt/100 {
+					return Status{Word: "stuck", Style: amber.Bold(true), Spin: mainFrames, Needs: true,
+						Detail: f.Tool + " " + dur(d) + " of " + dur(limit)}
+				}
 			}
 			return Status{Word: "tools", Style: text, Spin: mainFrames, Detail: "running tools"}
 		}
@@ -261,6 +266,23 @@ func cold(s Status, rec record.Record, left time.Duration, hasCache bool) Status
 		d += ", its return re-caches " + kTokens(c.Tokens) + " tokens"
 	}
 	return Status{Word: "miss", Glyph: "❄", Style: red.Bold(true), Needs: true, Spin: s.Spin, Detail: d}
+}
+
+// stuckAt is how much of its timeout a call may use before it counts as stuck, in percent.
+const stuckAt = 80
+
+// callLimit is how long a foreground call may run: a Bash call's own timeout, else the session's
+// default; other tools have none, so longCall stands in.
+func callLimit(f record.Fg, rec record.Record) time.Duration {
+	switch {
+	case f.Timeout > 0:
+		return time.Duration(f.Timeout) * time.Millisecond
+	case f.Tool == "Bash" && rec.BashTimeout > 0:
+		return time.Duration(rec.BashTimeout) * time.Millisecond
+	case f.Tool == "Bash":
+		return 2 * time.Minute // the engine's own default
+	}
+	return longCall * 100 / stuckAt
 }
 
 // waits is an unbounded wait: amber, and wanting a look once it is old.

@@ -23,6 +23,8 @@ func main() {
 	switch os.Args[1] {
 	case "tab":
 		fmt.Print(tab(os.Args[2:]))
+	case "options":
+		fmt.Print(tui.Options())
 	case "tui":
 		if err := tui.Run(slices.Contains(os.Args[2:], "--popup")); err != nil {
 			fmt.Fprintln(os.Stderr, "pulse:", err)

@@ -4,16 +4,18 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"pulse/internal/badge"
 	"pulse/internal/record"
 	"pulse/internal/source"
+	"pulse/internal/tmux"
 	"pulse/internal/tui"
 )
 
-const usage = "usage: pulse tab <tmux socket> <pane id>... | pulse tui [--popup]"
+const usage = "usage: pulse tui [--popup] | pulse sidebar [--all] [--width N] | pulse colours | pulse tab <tmux socket> <pane id>..."
 
 func main() {
 	if len(os.Args) < 2 {
@@ -28,9 +30,29 @@ func main() {
 			fmt.Fprintln(os.Stderr, "pulse:", err)
 			os.Exit(1)
 		}
+	case "colours":
+		fail(tmux.SetColours(socket(), tui.WindowColour))
+	case "sidebar":
+		exe, err := os.Executable()
+		fail(err)
+		width := 44
+		if i := slices.Index(os.Args, "--width"); i > 0 && i+1 < len(os.Args) {
+			width, err = strconv.Atoi(os.Args[i+1])
+			fail(err)
+		}
+		fail(tmux.ToggleSidebar(socket(), exe+" tui", width, slices.Contains(os.Args[2:], "--all")))
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
+	}
+}
+
+func socket() string { return record.Socket(os.Getenv("TMUX")) }
+
+func fail(err error) {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "pulse:", err)
+		os.Exit(1)
 	}
 }
 

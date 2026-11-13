@@ -379,6 +379,9 @@ func cacheBar(rec record.Record, st Status, now time.Time, w int) string {
 	return thinBar("cache", v, float64(left)/float64(time.Duration(rec.CacheTTL)*time.Millisecond), w, s, true)
 }
 
+// WindowColour is the colours of the window with tmux index w: full strength and the readable shade.
+func WindowColour(w int) (bar, text string) { return windowColour(w) }
+
 func plural(k int) string {
 	if k == 1 {
 		return ""

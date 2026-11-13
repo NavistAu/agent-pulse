@@ -35,7 +35,7 @@ function stubEngine(on: On, env: Record<string, string> = {}) {
   on('session.compact', async () => { await held; return { messages: [{ role: 'user', text: 'summary', toolUses: [] }] } as never })
   on('fs.write', ($, e) => { files[e.path] = e.text; writes.push(e.path); return { value: undefined } })
   on('fs.read', ($, e) => e.path in files ? { value: files[e.path]! } : { deny: 'missing' })
-  on('fs.list', ($, e) => ({ value: Object.keys(files).filter(p => p.startsWith(e.path + '/')).map(p => ({ name: p.slice(e.path!.length + 1), kind: 'file' as const, size: 1 })) }))
+  on('fs.list', ($, e) => ({ value: Object.keys(files).filter(p => p.startsWith(e.path + '/')).map(p => ({ name: p.slice(e.path!.length + 1), kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })) }))
   on('process.run', async ($, e) => {
     runs.push([...e.argv])
     timeouts.push([e.argv[0]!, e.init?.timeoutMs])
@@ -326,7 +326,7 @@ const emptyLanes = {
 const CONF = '/h/.local/state/pulse/pulse.tmux'
 
 // The test's own $ has no plugin root; the mod's does, so read it back from what was written.
-const rootIn = (conf: string | undefined) => conf?.match(/'#\((\S+)\/bin\/pulse tab /)?.[1]
+const rootIn = (conf: string | undefined) => conf?.match(/'(\S+)\/bin\/pulse tui --popup'/)?.[1]
 
 test('session.start writes pulse.tmux with the binary path', async ($, on) => {
   const s = stubEngine(on)
@@ -336,7 +336,8 @@ test('session.start writes pulse.tmux with the binary path', async ($, on) => {
   expect(root).toMatch(/\/plugin$/)
   expect(s.files[CONF]).toBe(tmuxConf(root!))
   expect(s.files[CONF]).toContain(`bind-key C-p display-popup -E -w 90% -h 70% '${root}/bin/pulse tui --popup'`)
-  expect(s.files[CONF]).toContain('set -g status-interval 1')
+  expect(s.files[CONF]).toContain(`bind-key C-s run-shell -b '${root}/bin/pulse sidebar'`)
+  expect(s.files[CONF]).toContain(`set-hook -g after-new-window[71] "run-shell -b '${root}/bin/pulse colours'"`)
 })
 
 test('session.start leaves an unchanged pulse.tmux alone', async ($, on) => {

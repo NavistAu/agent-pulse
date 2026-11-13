@@ -79,17 +79,23 @@ async function setToast($: EngineInterface, reason: string | undefined) {
     : ['--title', 'Claude needs you', '--message', reason.slice(0, 300), '--sound', 'Glass', '--ignore-dnd'])
 }
 
-// The tmux side: the tab badge segment and the popup key, with this plugin's binary path baked in
-// (the tmux server cannot see the plugin's environment).
+// The tmux side: the popup and sidebar keys and the window colours, with this plugin's binary path
+// baked in (the tmux server cannot see the plugin's environment).
 export function tmuxConf(root: string) {
   const bin = `${root}/bin/pulse`
+  const colours = `run-shell -b '${bin} colours'`
   return [
     '# Written by the pulse mod at each session start. Source it from your tmux config:',
     '#   source-file -q ~/.local/state/pulse/pulse.tmux',
-    '# then add #{E:@pulse_tab} to window-status-format and window-status-current-format.',
-    `set -g @pulse_tab '#(${bin} tab #{socket_path} #{P:#{pane_id} })'`,
-    'set -g status-interval 1',
+    '# Keys: prefix C-p the popup; prefix C-s the sidebar in this window; prefix M-s in every window.',
+    '# Each window gets @pulse_colour (full strength) and @pulse_colour_text (readable), for tab formats.',
     `bind-key C-p display-popup -E -w 90% -h 70% '${bin} tui --popup'`,
+    `bind-key C-s run-shell -b '${bin} sidebar'`,
+    `bind-key M-s run-shell -b '${bin} sidebar --all'`,
+    `set-hook -g after-new-window[71] "${colours}"`,
+    `set-hook -g window-unlinked[71] "${colours}"`,
+    `set-hook -g after-move-window[71] "${colours}"`,
+    colours,
     '',
   ].join('\n')
 }

@@ -14,3 +14,11 @@ func TestParsePanes(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+func TestParseWindows(t *testing.T) {
+	out := "@1\t1\t%1\t\t11\n@1\t1\t%9\t1\t11\n@2\t2\t%3\t\t01\n"
+	ws := parseWindows(out)
+	if len(ws) != 2 || ws[0].ID != "@1" || len(ws[0].Sidebars) != 1 || ws[0].Sidebars[0] != "%9" || !ws[0].Active || ws[1].Active {
+		t.Fatalf("got %+v", ws)
+	}
+}

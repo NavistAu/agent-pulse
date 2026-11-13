@@ -194,7 +194,11 @@ func workMarks(rec record.Record) string {
 	}
 	var models []string
 	for _, id := range byStart(rec.Subagents, func(s record.Sub) int64 { return s.StartedAt }) {
-		models = append(models, shortModel(rec.Subagents[id].Model))
+		m := rec.Subagents[id].Model
+		if m == "" { // no model asked for: most agent definitions inherit the session's
+			m = rec.Model
+		}
+		models = append(models, shortModel(m))
 	}
 	if len(models) == 0 {
 		for range rec.Agents {

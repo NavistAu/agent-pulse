@@ -220,7 +220,15 @@ func Classify(r Row, seen map[string]Seen, now time.Time) Status {
 			}
 		}
 		if len(other) > 0 {
-			w := waits("waits on "+strings.Join(other, ", "), since)
+			n := map[string]int{}
+			for _, k := range other {
+				n[k]++
+			}
+			var what []string
+			for _, k := range sortedKeys(n) {
+				what = append(what, fmt.Sprintf("%d %s%s", n[k], k, plural(n[k])))
+			}
+			w := waits("waits on "+strings.Join(what, ", "), since)
 			w.Spin = shellFrames
 			return cold(w, rec, left, hasCache)
 		}

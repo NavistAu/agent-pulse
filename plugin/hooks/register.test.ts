@@ -335,8 +335,8 @@ test('session.start writes pulse.tmux with the binary path', async ($, on) => {
   const root = rootIn(s.files[CONF])
   expect(root).toMatch(/\/plugin$/)
   expect(s.files[CONF]).toBe(tmuxConf(root!))
-  expect(s.files[CONF]).toContain(`bind-key C-p display-popup -E -w 90% -h 70% '${root}/bin/pulse tui --popup'`)
-  expect(s.files[CONF]).toContain(`bind-key C-s run-shell -b '${root}/bin/pulse sidebar'`)
+  expect(s.files[CONF]).toContain(`C-p display-popup -E -w 90% -h 70% '${root}/bin/pulse tui --popup'`)
+  expect(s.files[CONF]).toContain(`-n C-M-s run-shell -b '${root}/bin/pulse sidebar'`)
   expect(s.files[CONF]).toContain(`set-hook -g after-new-window[71] "run-shell -b '${root}/bin/pulse colours'"`)
 })
 

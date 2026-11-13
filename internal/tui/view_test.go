@@ -255,3 +255,12 @@ func TestStuckIsMostOfTheCallsOwnTimeout(t *testing.T) {
 		}
 	}
 }
+
+func TestATaggedAgentStillShowsItsAddress(t *testing.T) {
+	a := row("awaiting", func(r *record.Record) { r.Address = "claude-a1" })
+	a.Pane.Tag = "main"
+	line := ansi.Strip(List([]Row{a}, map[string]Seen{"s": {Seq: 1, At: t0}}, t0, "", 44)[1].Text)
+	if !strings.Contains(line, "main claude-a1") {
+		t.Errorf("got %q", line)
+	}
+}

@@ -175,7 +175,11 @@ func agentLines(r Row, last bool, bar, nameColour string, idle bool, seen map[st
 	head := bar + treeStyle.Render(branch) + glyph + " "
 	segs := " " + shellSeg(rec, ended) + " " + subSeg(rec, ended) + " " + fit(st.Style.Render(st.Word), segState)
 	nw := w - ansi.StringWidth(head) - ansi.StringWidth(segs)
-	first := head + fit(nameStyle.Render(Name(r)), nw) + segs
+	shown := nameStyle.Render(Name(r))
+	if a := rec.Address; a != "" && a != Name(r) { // named by its tag or bridge name: the address others message it by follows
+		shown += " " + dim.Render(a)
+	}
+	first := head + fit(shown, nw) + segs
 
 	in := bar + treeStyle.Render(stem)
 	second := in + "  "

@@ -82,21 +82,20 @@ async function setToast($: EngineInterface, reason: string | undefined) {
 // The tmux side: the popup and sidebar keys and the window colours, with this plugin's binary path
 // baked in (the tmux server cannot see the plugin's environment).
 export function tmuxConf(root: string) {
-  const bin = `${root}/bin/pulse`
-  const colours = `run-shell -b '${bin} colours'`
   return [
-    '# Written by the pulse mod at each session start. Source it from your tmux config:',
-    '#   source-file -q ~/.local/state/pulse/pulse.tmux',
-    '# Keys, by the scope ladder of bindings.conf: C-M-s the sidebar in this window (window tier);',
-    '# prefix S the sidebar in every window, prefix C-p the popup (session tier).',
-    '# Each window gets @pulse_colour (full strength) and @pulse_colour_text (readable), for tab formats.',
-    `bind-key -N '[350 Session] pulse: everything at a glance' C-p display-popup -E -w 90% -h 70% '${bin} tui --popup'`,
-    `bind-key -N '[250 Window] pulse: the sidebar in this window, on or off' -n C-M-s run-shell -b '${bin} sidebar'`,
-    `bind-key -N '[350 Session] pulse: the sidebar in every window, on or off' S run-shell -b '${bin} sidebar --all'`,
-    `set-hook -g after-new-window[71] "${colours}"`,
-    `set-hook -g window-unlinked[71] "${colours}"`,
-    `set-hook -g after-move-window[71] "${colours}"`,
-    colours,
+    '# pulse: written by the mod at each session start; sourced from tmux.conf.local.',
+    '# Windows get @pulse_colour and @pulse_colour_text for the tab formats.',
+    '',
+    `%hidden PULSE="${root}/bin/pulse"`,
+    '',
+    `bind -N '[250 Window] pulse sidebar' -n C-M-s run -b "$PULSE sidebar"`,
+    `bind -N '[350 Session] pulse sidebar, every window' S run -b "$PULSE sidebar --all"`,
+    `bind -N '[350 Session] pulse popup' C-p display-popup -E -w 90% -h 70% "$PULSE tui --popup"`,
+    '',
+    `set-hook -g after-new-window[71] "run -b '$PULSE colours'"`,
+    `set-hook -g after-move-window[71] "run -b '$PULSE colours'"`,
+    `set-hook -g window-unlinked[71] "run -b '$PULSE colours'"`,
+    `run -b "$PULSE colours"`,
     '',
   ].join('\n')
 }

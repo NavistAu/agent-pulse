@@ -68,8 +68,6 @@ func TestClassify(t *testing.T) {
 }
 
 func TestListLaysOutWindowsAgentsAndCounts(t *testing.T) {
-	Layout = 0
-	defer func() { Layout = 1 }()
 	a := row("blocked", func(r *record.Record) {
 		r.Session = "a"
 		r.Blocked = map[string]record.Cause{"x": {Reason: "permission: Bash"}}
@@ -90,7 +88,7 @@ func TestListLaysOutWindowsAgentsAndCounts(t *testing.T) {
 		}
 	}
 	all := strings.Join(got, "\n")
-	for _, want := range []string{"▸1 w", "▶ 0 api", "! asks", "23%", "shells    1", "subagents 2 sonnet 1 fable", "2 web", "◇ idle", "cold"} {
+	for _, want := range []string{"1 w ─", "! api", ">_1 🤖SSF", "asks", "wants to run Bash", "ctx", "23%", "cache", "2 web", "◇ web", "idle", "cold"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("missing %q in\n%s", want, all)
 		}
@@ -157,17 +155,6 @@ func TestTextColoursMeetAAA(t *testing.T) {
 	}
 }
 
-func TestTextKeepsAAAOnTheContextTint(t *testing.T) {
-	for _, bg := range []string{CtxTint, CtxHigh} {
-		l := luminance(bg)
-		for _, c := range []string{Red, Amber, Green, Text, Dim} {
-			if r := (luminance(c) + 0.05) / (l + 0.05); r < 7 {
-				t.Errorf("%s on %s: %.2f:1", c, bg, r)
-			}
-		}
-	}
-}
-
 func TestASessionSpinsWhileAnyOfItsOwnWorkRuns(t *testing.T) {
 	seen := map[string]Seen{"s": {Seq: 1, At: t0}}
 	subs := row("background", func(r *record.Record) { r.Subagents = map[string]record.Sub{"a": {}} })
@@ -178,45 +165,50 @@ func TestASessionSpinsWhileAnyOfItsOwnWorkRuns(t *testing.T) {
 	}
 }
 
-func TestEveryLayoutKeepsThreeLinesAtWidth(t *testing.T) {
-	defer func() { Layout = 1 }()
-	a := row("blocked", func(r *record.Record) {
-		r.Blocked = map[string]record.Cause{"x": {Reason: "permission: Bash"}}
-		r.Context = &record.Context{Tokens: 400_000, Window: 1_000_000}
-		r.Subagents = map[string]record.Sub{"1": {Model: "claude-sonnet-5-5"}}
-	})
-	for Layout = range Layouts {
-		for _, w := range []int{30, 40, 60} {
-			lines := List([]Row{a}, map[string]Seen{"s": {Seq: 1, At: t0}}, t0, "s", w)
-			if len(lines) != 4 {
-				t.Fatalf("%s: %d lines", Layouts[Layout], len(lines))
+func TestTextKeepsAAAOnTheTintsAndBars(t *testing.T) {
+	if r := (luminance(Text) + 0.05) / (luminance(BarEmpty) + 0.05); r < 7 { // the only colour bars write on empty cells
+		t.Errorf("text on %s: %.2f:1", BarEmpty, r)
+	}
+	for _, bg := range []string{HereWindow, HerePane} {
+		for _, c := range []string{Red, Amber, Green, Text, Dim} {
+			if r := (luminance(c) + 0.05) / (luminance(bg) + 0.05); r < 7 {
+				t.Errorf("%s on %s: %.2f:1", c, bg, r)
 			}
-			for _, l := range lines {
-				if got := ansi.StringWidth(l.Text); got != w {
-					t.Fatalf("%s at %d: width %d: %q", Layouts[Layout], w, got, ansi.Strip(l.Text))
-				}
-			}
+		}
+	}
+	for _, fill := range []string{Green, Amber, Red, Dim, Text} { // dark figures on a filled bar
+		if r := (luminance(fill) + 0.05) / (luminance(Background) + 0.05); r < 7 {
+			t.Errorf("%s under %s: %.2f:1", Background, fill, r)
+		}
+	}
+	for _, c := range modelColour {
+		if r := (luminance(c) + 0.05) / (luminance(Background) + 0.05); r < 7 {
+			t.Errorf("model %s: %.2f:1", c, r)
 		}
 	}
 }
 
-func TestColumnsShowsSubagentModelsAndTypesBesideEqualBars(t *testing.T) {
-	Layout = 1
+func TestBlockAtEveryWidth(t *testing.T) {
 	a := row("background", func(r *record.Record) {
 		r.Context = &record.Context{Tokens: 450_000, Window: 1_000_000}
-		r.Subagents = map[string]record.Sub{"1": {Type: "Explore", Model: "claude-sonnet-5-5"}, "2": {Type: "Explore", Model: "claude-sonnet-5-5"}, "3": {Type: "Plan", Model: "fable"}}
+		r.Subagents = map[string]record.Sub{"1": {Model: "claude-sonnet-5-5"}, "2": {Model: "fable"}}
+		r.Background = []record.Bg{{Type: "shell"}}
+		r.Version = "2.1.320"
 	})
-	lines := List([]Row{a}, map[string]Seen{"s": {Seq: 1, At: t0}}, t0, "", 60)
-	two, three := ansi.Strip(lines[2].Text), ansi.Strip(lines[3].Text)
-	for _, want := range []string{"⣾ 3", "sonnet 2 fable 1", "45%"} {
-		if !strings.Contains(two, want) {
-			t.Errorf("line 2 %q lacks %q", two, want)
+	Newest = "2.1.323"
+	defer func() { Newest = "" }()
+	for _, w := range []int{30, 40, 60} {
+		lines := List([]Row{a}, map[string]Seen{"s": {Seq: 1, At: t0}}, t0, "s", w)
+		if len(lines) != 4 {
+			t.Fatalf("%d: %d lines", w, len(lines))
 		}
-	}
-	if !strings.Contains(three, "Explore 2 Plan 1") {
-		t.Errorf("line 3 %q lacks the types", three)
-	}
-	if ansi.StringWidth(two[:strings.Index(two, "│")]) != ansi.StringWidth(three[:strings.Index(three, "│")]) || strings.Count(two, "━") != 10 || strings.Count(three, "━") != 10 {
-		t.Errorf("bars differ:\n%s\n%s", two, three)
+		for _, l := range lines {
+			if got := ansi.StringWidth(l.Text); got != w {
+				t.Fatalf("%d: width %d: %q", w, got, ansi.Strip(l.Text))
+			}
+		}
+		if w == 60 && !strings.Contains(ansi.Strip(lines[3].Text), "↑3") {
+			t.Errorf("version behind missing: %q", ansi.Strip(lines[3].Text))
+		}
 	}
 }

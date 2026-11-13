@@ -51,7 +51,7 @@ type model struct {
 const (
 	burnStep  = 30 * time.Second
 	burnKeep  = 20
-	chromeTop = 2 // headline, column labels
+	chromeTop = 1 // headline
 )
 
 func newModel(socket string) *model {
@@ -270,9 +270,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.move(-1)
 		case "down", "j":
 			m.move(1)
-		case "v":
-			Layout = (Layout + 1) % len(Layouts)
-			m.say("layout: " + Layouts[Layout])
 		case "n", "tab":
 			m.next()
 		case "enter":
@@ -305,11 +302,11 @@ func (m *model) Render() string {
 		clock = amber.Render(m.status) + " " + clock
 	}
 	head := " " + fg(Current).Bold(true).Render("pulse") + "  " + Headline(rows, m.seen, m.now)
-	out := []string{fit(head, w-ansi.StringWidth(clock)-1) + clock + " ", Header(w)}
+	out := []string{fit(head, w-ansi.StringWidth(clock)-1) + clock + " "}
 
 	ih := inspectHeight(h)
 	room := h - chromeTop - ih - 1
-	BurnOf = m.burn
+	BurnOf, Newest = m.burn, m.newest()
 	m.lines = List(rows, m.seen, m.now, m.sel, w)
 	if len(rows) == 0 {
 		m.lines = []Line{{Text: dim.Render(" no Claude sessions on this tmux server")}}
@@ -357,7 +354,7 @@ func (m *model) Render() string {
 		out = append(out, fit(s, w))
 	}
 
-	foot := dim.Render(" ↑↓ select  ⏎ go  n needs you  v layout  q quit")
+	foot := dim.Render(" ↑↓ select  ⏎ go  n needs you  q quit")
 	if m.note != "" {
 		foot = " " + amber.Render(m.note)
 	}

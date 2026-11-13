@@ -264,3 +264,20 @@ func TestATaggedAgentStillShowsItsAddress(t *testing.T) {
 		t.Errorf("got %q", line)
 	}
 }
+
+func TestAWaitTellsJobsFromPollsAndTimesItsNewestStart(t *testing.T) {
+	r := row("background", func(r *record.Record) {
+		r.Background = []record.Bg{
+			{Type: "shell", Command: "until ssh host grep -q done log; do sleep 300; done", FirstSeen: ago(80 * time.Minute)},
+			{Type: "shell", Command: "go test -count=20 ./...", FirstSeen: ago(7 * time.Minute)},
+		}
+	})
+	st := Classify(r, map[string]Seen{"s": {Seq: 1, At: t0}}, t0)
+	if st.Detail != "waits on 1 job, 1 poll" {
+		t.Errorf("detail %q", st.Detail)
+	}
+	line := ansi.Strip(List([]Row{r}, map[string]Seen{"s": {Seq: 1, At: t0}}, t0, "", 44)[3].Text)
+	if !strings.HasSuffix(strings.TrimSpace(line), "7m00") {
+		t.Errorf("want the newest start's age at the right: %q", line)
+	}
+}

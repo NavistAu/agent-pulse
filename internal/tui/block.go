@@ -194,8 +194,19 @@ func agentLines(r Row, last bool, bar, nameColour string, idle bool, seen map[st
 	}
 	room := w - ansi.StringWidth(in) - 2
 	msg, quiet := message(r, st, now, room)
-	if quiet && st.Spin == nil && since != "" { // nothing to say and nothing running: how long it has sat
-		msg = fit(msg, room-ansi.StringWidth(since)-1) + " " + dim.Render(since)
+	clock := ""
+	switch {
+	case ended:
+	case st.Word == "waits" || st.Word == "miss" || st.Word == "subs":
+		// waiting on its own work: how long since it last set any going, to spot a stall
+		if at := lastStarted(rec); at > 0 {
+			clock = dur(age(at, now))
+		}
+	case quiet && st.Spin == nil: // nothing to say and nothing running: how long it has sat
+		clock = since
+	}
+	if clock != "" {
+		msg = fit(msg, room-ansi.StringWidth(clock)-1) + " " + dim.Render(clock)
 	}
 	third := in + "  " + msg
 	return []Line{

@@ -220,20 +220,18 @@ func Classify(r Row, seen map[string]Seen, now time.Time) Status {
 		}
 		return cold(waits(detail, since), rec, left, hasCache)
 	case "background":
-		var other []string
+		n := map[string]int{}
 		for _, b := range rec.Background {
 			if b.Type != "subagent" {
-				other = append(other, b.Type)
+				n[bgKind(b)]++
 			}
 		}
-		if len(other) > 0 {
-			n := map[string]int{}
-			for _, k := range other {
-				n[k]++
-			}
+		if len(n) > 0 {
 			var what []string
-			for _, k := range sortedKeys(n) {
-				what = append(what, fmt.Sprintf("%d %s%s", n[k], k, plural(n[k])))
+			for _, k := range []string{"job", "poll", "monitor", "shell"} {
+				if n[k] > 0 {
+					what = append(what, fmt.Sprintf("%d %s%s", n[k], k, plural(n[k])))
+				}
 			}
 			w := waits("waits on "+strings.Join(what, ", "), since)
 			w.Spin = shellFrames
@@ -257,6 +255,45 @@ func Classify(r Row, seen map[string]Seen, now time.Time) Status {
 		return Status{Word: "think", Style: text, Spin: mainFrames, Detail: "thinking"}
 	}
 	return Status{Word: rec.State, Glyph: " ", Style: dim, Detail: rec.State}
+}
+
+// pollWords mark a background command that waits rather than works: a loop around sleep, a watch,
+// a follow. shortcut: read from the command's words, not what it does; a poll that does real work
+// between sleeps reads as a poll.
+var pollWords = []string{"sleep ", "until ", "while ", "watch ", "tail -f", "inotifywait", "fswatch"}
+
+// bgKind sorts a background task: a monitor, a poll (a command that waits on something else), a job
+// (a command doing work of its own), or a shell whose command is unknown.
+func bgKind(b record.Bg) string {
+	if b.Type == "monitor" {
+		return "monitor"
+	}
+	c := b.Command
+	if c == "" {
+		c = b.Description
+	}
+	if c == "" {
+		return "shell"
+	}
+	for _, w := range pollWords {
+		if strings.Contains(c, w) {
+			return "poll"
+		}
+	}
+	return "job"
+}
+
+// lastStarted is when the newest of a session's background work began: how long since it last set
+// anything going. Zero when none runs.
+func lastStarted(rec record.Record) int64 {
+	var at int64
+	for _, b := range rec.Background {
+		at = max(at, b.FirstSeen)
+	}
+	for _, s := range rec.Subagents {
+		at = max(at, s.StartedAt)
+	}
+	return at
 }
 
 // cold turns a wait whose prompt cache has expired into a miss: whatever it waits on, its return

@@ -169,9 +169,10 @@ func TestTextKeepsAAAOnTheTintsAndBars(t *testing.T) {
 	if r := (luminance(Text) + 0.05) / (luminance(BarEmpty) + 0.05); r < 7 { // the only colour bars write on empty cells
 		t.Errorf("text on %s: %.2f:1", BarEmpty, r)
 	}
+	// The person chose highlights strong enough to see over AAA here: AA (4.5:1) on the tints.
 	for _, bg := range []string{HereWindow, HerePane} {
 		for _, c := range []string{Red, Amber, Green, Text, Dim} {
-			if r := (luminance(c) + 0.05) / (luminance(bg) + 0.05); r < 7 {
+			if r := (luminance(c) + 0.05) / (luminance(bg) + 0.05); r < 4.5 {
 				t.Errorf("%s on %s: %.2f:1", c, bg, r)
 			}
 		}

@@ -30,8 +30,8 @@ var (
 // Backgrounds: the window you are in is tinted, the agent in your pane more; bars sit on BarEmpty.
 // Every text colour keeps 7:1 on all three.
 const (
-	HereWindow = "#071a2c" // navy: reads as a tint at a darkness grey cannot, and keeps 7:1
-	HerePane   = "#071a2c"
+	HereWindow = "#0d1f30" // navy: the window you are in
+	HerePane   = "#1b3a57" // the selected agent, which follows the pane you are in
 	BarEmpty   = "#262626"
 )
 
@@ -91,7 +91,6 @@ func windowLines(rows []Row, multi bool, seen map[string]Seen, now time.Time, se
 	if p.WindowActive && p.ID != "" {
 		here = HereWindow
 	}
-	bar := barStyle.Render("▌")
 	label := fmt.Sprintf("%d %s", p.Window, p.WindowName)
 	if multi {
 		label = p.Session + ":" + label
@@ -103,13 +102,21 @@ func windowLines(rows []Row, multi bool, seen map[string]Seen, now time.Time, se
 	if here != "" { // the window you are in
 		mark = current.Bold(true).Render("▸")
 	}
-	out := []Line{{Text: shade(fit(bar+mark+nameStyle.Render(label), w), here)}}
+	// The window is a box drawn in its colour with no rows or columns of its own: the heading is its
+	// top edge, its left edge runs down the first column, and the last line closes it.
+	head := barStyle.Render("╭─") + mark + nameStyle.Render(label) + " "
+	out := []Line{{Text: shade(head+barStyle.Render(strings.Repeat("─", max(0, w-ansi.StringWidth(head)))), here)}}
 	for k, r := range rows {
 		bg := here
-		if r.Pane.Active && here != "" {
+		if sel == r.Rec.Session {
 			bg = HerePane
 		}
-		for _, l := range agentLines(r, k == len(rows)-1, bar, nameColour, idle, seen, now, sel == r.Rec.Session, w) {
+		ls := agentLines(r, k == len(rows)-1, barStyle.Render("│"), nameColour, idle, seen, now, w)
+		if k == len(rows)-1 {
+			last := ls[len(ls)-1].Text
+			ls[len(ls)-1].Text = barStyle.Render("╰") + ansi.Cut(last, 1, ansi.StringWidth(last))
+		}
+		for _, l := range ls {
 			l.Text = shade(l.Text, bg)
 			out = append(out, l)
 		}
@@ -138,7 +145,7 @@ const (
 // the middle to the right, their figures at the far ends; then how far its Claude Code is behind.
 // Line 3: what the other lines cannot say: the request it waits on, the command it runs, what it
 // waits for; otherwise the session's title.
-func agentLines(r Row, last bool, bar, nameColour string, idle bool, seen map[string]Seen, now time.Time, selected bool, w int) []Line {
+func agentLines(r Row, last bool, bar, nameColour string, idle bool, seen map[string]Seen, now time.Time, w int) []Line {
 	rec := r.Rec
 	st := Classify(r, seen, now)
 	ended := !r.Ended.IsZero()
@@ -147,13 +154,6 @@ func agentLines(r Row, last bool, bar, nameColour string, idle bool, seen map[st
 		branch, stem = "└", " "
 	}
 	treeStyle := faint
-	nameStyleSel := false
-	if r.Pane.Active && r.Pane.WindowActive { // the pane you are in: its tree glyph in your tab's blue
-		treeStyle = current.Bold(true)
-	}
-	if selected { // the selected agent's name is drawn on amber; the tree and bar stay
-		nameStyleSel = true
-	}
 	glyph := st.Style.Render(st.Glyph)
 	if st.Spin != nil {
 		glyph = st.Style.Render(spinner(mainFrames, now))
@@ -172,17 +172,13 @@ func agentLines(r Row, last bool, bar, nameColour string, idle bool, seen map[st
 	if ended {
 		since = dur(now.Sub(r.Ended))
 	}
-	head := bar + treeStyle.Render(branch) + glyph + " "
+	head := bar + " " + treeStyle.Render(branch) + glyph + " "
 	segs := " " + shellSeg(rec, ended) + " " + subSeg(rec, ended) + " " + right(dim.Render(since), segTime) + " " +
 		fit(st.Style.Render(st.Word), segState)
 	nw := w - ansi.StringWidth(head) - ansi.StringWidth(segs)
-	shown := nameStyle.Render(Name(r))
-	if nameStyleSel {
-		shown = lipgloss.NewStyle().Background(lipgloss.Color(Amber)).Foreground(lipgloss.Color(Background)).Bold(true).Render(" " + Name(r) + " ")
-	}
-	first := head + fit(shown, nw) + segs
+	first := head + fit(nameStyle.Render(Name(r)), nw) + segs
 
-	in := bar + treeStyle.Render(stem)
+	in := bar + " " + treeStyle.Render(stem)
 	second := in + "  "
 	if !ended {
 		mark := ""

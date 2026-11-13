@@ -37,6 +37,7 @@ type model struct {
 	ghosts map[string]Row      // sessions that disappeared, kept for ghostFor
 	costs  map[string][]sample // one cost reading per burnStep, for the burn sparkline
 	sel    string              // the selected session's id: selection follows the session
+	focus  string              // the session in the person's current pane, as last seen
 	offset int                 // first list line shown
 	lines  []Line              // the list as last drawn, for clicks
 	listAt int                 // the screen row the list starts on
@@ -95,8 +96,14 @@ func (m *model) apply(s snapMsg) {
 		}
 	}
 	m.recs, m.panes = s.recs, s.panes
-	if m.sel == "" {
-		m.sel = m.home()
+	m.follow()
+}
+
+// follow moves the selection to the person's current pane whenever their focus moves; between
+// moves, the keys move it.
+func (m *model) follow() {
+	if h := m.home(); h != m.focus || m.sel == "" {
+		m.focus, m.sel = h, h
 	}
 }
 
@@ -255,6 +262,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.apply(msg)
 	case panesMsg:
 		m.panes = msg
+		m.follow()
 	case tea.MouseClickMsg:
 		y := msg.Mouse().Y - m.listAt + m.offset
 		if y >= 0 && y < len(m.lines) && m.lines[y].Session != "" {

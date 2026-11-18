@@ -114,6 +114,18 @@ export function subagentStop(l: Lanes, id: string) {
   if (l.subagents) delete l.subagents[id]
 }
 
+export const REAP_AFTER = 30_000 // a subagent the engine does not list yet may only just have started
+
+// The engine's own list of agents settles what SubagentStop may never say: a subagent interrupted
+// mid-tool, or lost to a reload, ends with no Stop. One it lists as ended, or no longer lists, goes.
+export function reapSubagents(l: Lanes, listed: readonly { id: string; status: string }[], now: number) {
+  const status = new Map(listed.map(a => [a.id, a.status]))
+  for (const [id, s] of Object.entries(l.subagents ?? {})) {
+    const st = status.get(id)
+    if (st === 'completed' || st === 'failed' || st === 'killed' || (st === undefined && now - s.startedAt > REAP_AFTER)) delete l.subagents![id]
+  }
+}
+
 export function failure(l: Lanes, error: string) {
   l.failed = error || 'error'
 }

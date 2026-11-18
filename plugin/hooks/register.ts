@@ -4,7 +4,7 @@ import type { EngineInterface, ProcessRunInit, Register, Timer } from 'claude-co
 
 import {
   bell, callEnd, callStart, DEBOUNCE, derive, elicitation, elicitationDone, empty, failure, keepaliveDue, keepaliveSent, MAIN, permissionAsked,
-  permissionDenied, personPrompted, record, ring, step, stop, subagentStart, subagentStop, task, turnEnd, turnStart,
+  permissionDenied, personPrompted, reapSubagents, record, ring, step, stop, subagentStart, subagentStop, task, turnEnd, turnStart,
   type Lanes, type State,
 } from './lanes'
 
@@ -140,6 +140,8 @@ async function publishOnce($: EngineInterface) {
   const session = await $.session.id()
   if (ended.has(session)) return // a heartbeat or a late publish after session.end: the id is still the old one
   const now = await $.clock.now()
+  const listed = await $.agent.list().catch(() => undefined) // none read: keep what the events said
+  if (listed) reapSubagents(L, listed, now)
   const state = derive(L, now)
   const prev = published?.state
   const toasted = published?.toast

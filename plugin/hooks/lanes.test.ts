@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { bell, keepaliveDue, keepaliveSent, callEnd, callStart, derive, failure, subagentStart, subagentStop, task as taskEvent, elicitation, elicitationDone, empty, MAIN, permissionAsked, permissionDenied, personPrompted, record, ring, step, stop, turnEnd, turnStart } from './lanes'
+import { bell, keepaliveDue, keepaliveSent, callEnd, callStart, derive, failure, subagentStart, subagentStop, task as taskEvent, elicitation, elicitationDone, empty, MAIN, permissionAsked, permissionDenied, personPrompted, reapSubagents, record, ring, step, stop, turnEnd, turnStart } from './lanes'
 
 test('a main turn is working, and ends unsure without a Stop', () => {
   const l = empty()
@@ -320,4 +320,14 @@ test('a keepalive is due once per cache lifetime while the session waits on its 
   const f = empty()
   f.lastRequest = 1000
   expect(keepaliveDue(f, 'waiting', 5 * M, 1000 + 4.5 * M)).toBe(true) // a 5-minute cache: its last minute
+})
+
+test('a subagent the engine lists as ended, or no longer lists, is reaped; a just-started one is kept', () => {
+  const l = empty()
+  for (const id of ['done', 'gone', 'fresh', 'held', 'running']) subagentStart(l, id, 'general-purpose', id === 'fresh' ? 90_000 : 0)
+  reapSubagents(l, [{ id: 'done', status: 'completed' }, { id: 'held', status: 'waiting' }, { id: 'running', status: 'running' }], 100_000)
+  expect(Object.keys(l.subagents!).sort()).toEqual(['fresh', 'held', 'running'])
+  expect(derive(l, 100_000)).toBe('background')
+  reapSubagents(l, [], 200_000)
+  expect(derive(l, 200_000)).toBe('awaiting') // an interrupted subagent no longer spins forever
 })

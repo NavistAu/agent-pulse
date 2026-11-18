@@ -2,6 +2,7 @@ package tui
 
 import (
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -88,7 +89,7 @@ func TestListLaysOutWindowsAgentsAndCounts(t *testing.T) {
 		}
 	}
 	all := strings.Join(got, "\n")
-	for _, want := range []string{"1 w", "└! ", " api ", "cache", "ctx", "\uf489 1", "\U000f06a9 ⓈⓈⒻ", "asks", "wants Bash", "4:00", "23%", "2 web", "└◇ web", "idle", "cold", "\uf489 0"} {
+	for _, want := range []string{"1 w", "└! ", " api ", "cache", "ctx", "\uf489 1", "\U000f06a9 Ⓢ Ⓢ Ⓕ ", "asks", "wants Bash", "4:00", "23%", "2 web", "└◇ web", "idle", "cold", "\uf489 0"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("missing %q in\n%s", want, all)
 		}
@@ -279,5 +280,24 @@ func TestAWaitTellsJobsFromPollsAndTimesItsNewestStart(t *testing.T) {
 	line := ansi.Strip(List([]Row{r}, map[string]Seen{"s": {Seq: 1, At: t0}}, t0, "", 44)[3].Text)
 	if !strings.HasSuffix(strings.TrimSpace(line), "7m00") {
 		t.Errorf("want the newest start's age at the right: %q", line)
+	}
+}
+
+// A circled letter is drawn big only with a blank cell after it, so each one, and each count, keeps one.
+func TestModelLettersKeepABlankCellAfterThem(t *testing.T) {
+	few := row("background", func(r *record.Record) {
+		r.Subagents = map[string]record.Sub{"1": {Model: "fable", StartedAt: 1}, "2": {Model: "sonnet", StartedAt: 2}}
+	})
+	if got := ansi.Strip(subSeg(few.Rec, false)); got != "\U000f06a9 Ⓕ Ⓢ     " {
+		t.Errorf("letters: %q", got)
+	}
+	many := row("background", func(r *record.Record) {
+		r.Subagents = map[string]record.Sub{}
+		for i, m := range []string{"fable", "fable", "fable", "sonnet", "sonnet"} {
+			r.Subagents[strconv.Itoa(i)] = record.Sub{Model: m}
+		}
+	})
+	if got := ansi.Strip(subSeg(many.Rec, false)); got != "\U000f06a9 Ⓕ 3 Ⓢ 2 " {
+		t.Errorf("counts: %q", got)
 	}
 }

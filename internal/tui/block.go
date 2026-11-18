@@ -128,8 +128,8 @@ func windowLines(rows []Row, multi bool, seen map[string]Seen, now time.Time, se
 // Segment widths on an agent's first line. Like a meter's segment display, each piece of
 // information always sits in its own place, shown dim at zero rather than left out.
 const (
-	segShells = 4 // terminal glyph, space, count
-	segSubs   = 7 // a robot, then a model letter per subagent (or counts per model past five)
+	segShells = 4  // terminal glyph, space, count
+	segSubs   = 10 // a robot, then a model letter per subagent (or counts per model past four)
 	segState  = 5
 )
 
@@ -238,8 +238,9 @@ func shellSeg(rec record.Record, ended bool) string {
 	return fit(dim.Render(shellGlyph+" ")+text.Render(strconv.Itoa(n)), segShells)
 }
 
-// subSeg is a robot and one letter per running subagent, by model (H S F O); past five, the count and
-// the most common model's letter.
+// subSeg is a robot and one letter per running subagent, by model (H S F O); past four, a count per
+// model, most first. Every circled letter keeps a blank cell after it: the terminal draws it into that
+// cell, and squeezes it to half size when the next cell holds a character.
 func subSeg(rec record.Record, ended bool) string {
 	var models []string
 	for _, id := range byStart(rec.Subagents, func(s record.Sub) int64 { return s.StartedAt }) {
@@ -258,11 +259,11 @@ func subSeg(rec record.Record, ended bool) string {
 		return fit(faint.Render(agentGlyph+" 0"), segSubs)
 	}
 	var b strings.Builder
-	if len(models) <= segSubs-2 { // a letter per subagent: H S O F, in its model's colour
+	if len(models) <= (segSubs-2)/2 { // a letter per subagent: Ⓗ Ⓢ Ⓞ Ⓕ, in its model's colour
 		for _, m := range models {
-			b.WriteString(fg(modelColour[m]).Render(modelLetter[m]))
+			b.WriteString(fg(modelColour[m]).Render(modelLetter[m]) + " ")
 		}
-	} else { // a workflow's worth: a count per model, most first ("F20S3")
+	} else { // a workflow's worth: a count per model, most first ("Ⓕ 20 Ⓢ 3")
 		n := map[string]int{}
 		for _, m := range models {
 			n[m]++
@@ -270,7 +271,7 @@ func subSeg(rec record.Record, ended bool) string {
 		keys := sortedKeys(n)
 		sort.SliceStable(keys, func(i, j int) bool { return n[keys[i]] > n[keys[j]] })
 		for _, k := range keys {
-			b.WriteString(fg(modelColour[k]).Render(modelLetter[k] + strconv.Itoa(n[k])))
+			b.WriteString(fg(modelColour[k]).Render(modelLetter[k]+" "+strconv.Itoa(n[k])) + " ")
 		}
 	}
 	return fit(dim.Render(agentGlyph+" ")+b.String(), segSubs)

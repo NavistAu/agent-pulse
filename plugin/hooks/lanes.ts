@@ -131,7 +131,7 @@ export function reapSubagents(l: Lanes, listed: readonly { id: string; status: s
     }
     if (st) s.status = st
     if (a?.tokenCount !== undefined && a.tokenCount !== s.tokens) {
-      if (s.tokens !== undefined) s.movedAt = now // the first reading is a baseline, not a move
+      s.movedAt = now // the first reading counts too: quiet is then measured from when pulse first saw it
       s.tokens = a.tokenCount
     }
     if (a?.lastRequest) s.movedAt = Math.max(s.movedAt ?? 0, a.lastRequest.at)

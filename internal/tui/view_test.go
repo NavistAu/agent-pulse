@@ -47,6 +47,9 @@ func TestClassify(t *testing.T) {
 			r.Subagents = map[string]record.Sub{"a": {Type: "Explore", Status: "running", MovedAt: ago(time.Minute)}}
 		})},
 		// a subagent that has not asked the model anything for an hour is held, hung or forgotten
+		{"subs", row("background", func(r *record.Record) {
+			r.Subagents = map[string]record.Sub{"a": {Status: "running", StartedAt: ago(time.Hour)}}
+		})}, // no reading yet
 		{"quiet", row("background", func(r *record.Record) {
 			r.Subagents = map[string]record.Sub{"a": {Status: "running", MovedAt: ago(time.Hour)}}
 		})},

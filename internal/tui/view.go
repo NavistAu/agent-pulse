@@ -305,15 +305,15 @@ func bgKind(b record.Bg) string {
 // subQuiet is how long a subagent may go without a model request before it counts as quiet.
 const subQuiet = 5 * time.Minute
 
-// subProgress is when any of a session's subagents last moved, else started. A subagent pulse has
-// no reading for (a mod too old to send one) counts as moving now: no reading is no evidence.
+// subProgress is when any of a session's subagents last moved. One pulse has no reading for yet
+// counts as moving now: no reading is no evidence.
 func subProgress(rec record.Record, now time.Time) int64 {
 	var at int64
 	for _, s := range rec.Subagents {
-		if s.Status == "" {
+		if s.MovedAt == 0 {
 			return now.UnixMilli()
 		}
-		at = max(at, s.StartedAt, s.MovedAt)
+		at = max(at, s.MovedAt)
 	}
 	return at
 }

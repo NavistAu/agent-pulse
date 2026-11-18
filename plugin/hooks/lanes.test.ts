@@ -329,7 +329,7 @@ test('a subagent the engine lists as ended, or no longer lists, is reaped; a jus
   expect(Object.keys(l.subagents!).sort()).toEqual(['fresh', 'held', 'running'])
   reapSubagents(l, [{ id: 'held', status: 'waiting', lastRequest: { at: 5 } }, { id: 'running', status: 'running', tokenCount: 10 }, { id: 'fresh', status: 'running' }], 100_000)
   expect(l.subagents!.held).toMatchObject({ status: 'waiting', movedAt: 5 })
-  expect(l.subagents!.running.movedAt).toBeUndefined() // a first token reading is a baseline
+  expect(l.subagents!.running.movedAt).toBe(100_000) // a first reading starts the quiet clock
   reapSubagents(l, [{ id: 'held', status: 'waiting' }, { id: 'running', status: 'running', tokenCount: 12 }, { id: 'fresh', status: 'running' }], 105_000)
   expect(l.subagents!.running).toMatchObject({ tokens: 12, movedAt: 105_000 })
   expect(derive(l, 100_000)).toBe('background')

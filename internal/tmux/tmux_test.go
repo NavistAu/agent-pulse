@@ -13,6 +13,10 @@ func TestParsePanes(t *testing.T) {
 	if p != want || !got["%1"].Active || got["%1"].Name != "" {
 		t.Fatalf("got %+v", got)
 	}
+	got = parsePanes("%1\tmain\t1\tclaude\t0\t1\t0\t\t\t1\t\n%2\tmain\t1\tclaude\t1\t0\t0\t\t\t\t30\n")
+	if !got["%1"].Parked || got["%1"].Collapsed || got["%2"].Parked || !got["%2"].Collapsed {
+		t.Fatalf("parked and collapsed: %+v", got)
+	}
 }
 
 func TestParseWindows(t *testing.T) {

@@ -9,14 +9,16 @@ import (
 
 // Pane is one tmux pane. Name is its tmux-bridge name (@tb_name) and Tag its pane tag (@pane_tag),
 // empty when unset. Active is true for the active pane of its window; WindowActive for the active
-// window of its session.
+// window of its session. Parked is set when the person marked it idle on purpose (@pulse_idle),
+// Collapsed when they folded it to its title bar (@precollapse_h).
 type Pane struct {
 	ID, Session, WindowName, Name, Tag string
 	Window, Index                      int
 	Active, WindowActive               bool
+	Parked, Collapsed                  bool
 }
 
-const format = "#{pane_id}\t#{session_name}\t#{window_index}\t#{window_name}\t#{pane_index}\t#{pane_active}\t#{window_active}\t#{@tb_name}\t#{@pane_tag}"
+const format = "#{pane_id}\t#{session_name}\t#{window_index}\t#{window_name}\t#{pane_index}\t#{pane_active}\t#{window_active}\t#{@tb_name}\t#{@pane_tag}\t#{@pulse_idle}\t#{@precollapse_h}"
 
 func parsePanes(out string) map[string]Pane {
 	panes := map[string]Pane{}
@@ -25,12 +27,25 @@ func parsePanes(out string) map[string]Pane {
 		if len(f) < 9 {
 			continue
 		}
+		f = append(f, "", "") // a server older than the last two fields
 		w, _ := strconv.Atoi(f[2])
 		i, _ := strconv.Atoi(f[4])
 		panes[f[0]] = Pane{ID: f[0], Session: f[1], Window: w, WindowName: f[3], Index: i,
-			Active: f[5] == "1", WindowActive: f[6] == "1", Name: f[7], Tag: f[8]}
+			Active: f[5] == "1", WindowActive: f[6] == "1", Name: f[7], Tag: f[8], Parked: f[9] == "1", Collapsed: f[10] != ""}
 	}
 	return panes
+}
+
+// TogglePark parks the pane (pulse treats its agent as idle on purpose), or unparks it.
+func TogglePark(socket, pane string) error {
+	out, err := exec.Command("tmux", "-S", socket, "display-message", "-p", "-t", pane, "#{@pulse_idle}").Output()
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(string(out)) == "1" {
+		return exec.Command("tmux", "-S", socket, "set-option", "-p", "-u", "-t", pane, "@pulse_idle").Run()
+	}
+	return exec.Command("tmux", "-S", socket, "set-option", "-p", "-t", pane, "@pulse_idle", "1").Run()
 }
 
 // Panes is every pane on the server at socket, by pane id.

@@ -178,8 +178,21 @@ type Status struct {
 	Detail string // the sentence the inspection pane leads with
 }
 
-// Classify reads a session's state from its record, at now.
+// Classify reads a session's state from its record, at now. An agent the person set aside (parked,
+// or its pane collapsed) recedes like an idle one and needs nothing, unless it asks or failed.
 func Classify(r Row, seen map[string]Seen, now time.Time) Status {
+	st := classify(r, seen, now)
+	if !r.Pane.Parked && !r.Pane.Collapsed || st.Word == "asks" || st.Word == "fail" || st.Word == "ended" {
+		return st
+	}
+	word, glyph, why := "park", "z", "parked"
+	if !r.Pane.Parked {
+		word, glyph, why = "min", "_", "collapsed"
+	}
+	return Status{Word: word, Glyph: glyph, Style: dim, Spin: st.Spin, Idle: true, Detail: why + " · " + st.Detail}
+}
+
+func classify(r Row, seen map[string]Seen, now time.Time) Status {
 	rec := r.Rec
 	if !r.Ended.IsZero() {
 		return Status{Word: "ended", Glyph: "░", Style: dim, Idle: true, Detail: "ended " + dur(now.Sub(r.Ended)) + " ago"}

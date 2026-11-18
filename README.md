@@ -27,3 +27,6 @@ sets `status-interval 1` (spinners) and binds `prefix C-p` to the popup.
   window, counts per state, most urgent first (`!1 ◆2 ⠋`).
 - Popup (`pulse tui`): every session grouped by tmux session and window, with its lanes, timers and
   prompt-cache age. `enter` jumps to the pane.
+- Parking: `M-i` (or `i` in the sidebar) marks a pane's agent idle on purpose (`@pulse_idle`). A
+  parked agent, or one whose pane is collapsed (`@precollapse_h`, `M-m`), is drawn faint, needs
+  nothing, gets no done bell and no keepalive; it still rings when it asks or fails.

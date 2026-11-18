@@ -15,7 +15,7 @@ import (
 	"pulse/internal/tui"
 )
 
-const usage = "usage: pulse tui [--popup | --sidebar WIDTH] | pulse sidebar [--all] [--width N] | pulse colours | pulse tab <tmux socket> <pane id>..."
+const usage = "usage: pulse tui [--popup | --sidebar WIDTH] | pulse sidebar [--all] [--width N] | pulse colours | pulse park <pane id> | pulse tab <tmux socket> <pane id>..."
 
 func main() {
 	if len(os.Args) < 2 {
@@ -34,6 +34,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, "pulse:", err)
 			os.Exit(1)
 		}
+	case "park": // pulse park <pane id>: the M-i key
+		if len(os.Args) < 3 {
+			fail(fmt.Errorf("park needs a pane id"))
+		}
+		fail(tmux.TogglePark(socket(), os.Args[2]))
 	case "colours":
 		fail(tmux.SetColours(socket(), tui.WindowColour))
 	case "sidebar":

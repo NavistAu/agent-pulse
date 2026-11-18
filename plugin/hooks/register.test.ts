@@ -18,6 +18,7 @@ function stubEngine(on: On, env: Record<string, string> = {}) {
     permission: {} as Record<string, unknown>, // what the hooks beneath answer a PermissionRequest
     elicit: {} as Record<string, unknown>,
     comb: undefined as (() => Promise<void>) | undefined, // runs before each comb call; may hold or throw
+    paneOptions: '|', // the pane's "@pulse_idle|@precollapse_h"
   }
   on('session.id', () => ({ value: s.session }))
   on('session.cwd', () => ({ value: '/w' }))
@@ -40,7 +41,8 @@ function stubEngine(on: On, env: Record<string, string> = {}) {
     runs.push([...e.argv])
     timeouts.push([e.argv[0]!, e.init?.timeoutMs])
     if (e.argv[0] === 'comb' && s.comb) await s.comb()
-    const stdout = e.argv[0] === 'tmux' ? '/dev/ttys009\n' : e.argv[0] === 'git' ? 'main\n' : ''
+    const stdout = e.argv.includes('#{@pulse_idle}|#{@precollapse_h}') ? s.paneOptions + '\n'
+      : e.argv[0] === 'tmux' ? '/dev/ttys009\n' : e.argv[0] === 'git' ? 'main\n' : ''
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   const puts = () => runs.filter(a => a[0] === 'comb' && a[1] === 'put')
@@ -70,6 +72,22 @@ test('a plain answer ends awaiting and rings the normal bell', async ($, on) => 
   expect(s.puts().at(-1)!.slice(5)).toEqual(['--ttl', '15s'])
   expect(s.files['/dev/ttys009']).toBe('\x07')
 })
+
+for (const [how, options] of [['parked', '1|'], ['collapsed', '|42']] as const) {
+  test(`a ${how} pane finishing stays silent, but still rings critical when it blocks`, async ($, on) => {
+    const s = stubEngine(on)
+    s.paneOptions = options
+    await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+    await $.turn.start(turn('t1'))
+    await $.classic.Stop({ stop_hook_active: false, background_tasks: [], session_crons: [] })
+    await $.turn.complete(done('t1'))
+    expect((await s.look()).state).toBe('awaiting')
+    expect(s.files['/dev/ttys009']).toBeUndefined()
+    await $.tool.call({ tool: 'mcp__pulse__ring', reason: 'need you' })
+    expect((await s.look()).state).toBe('blocked')
+    expect(s.files['/dev/ttys009']).toBe('\x07')
+  })
+}
 
 test('a turn that leaves a background shell is silent', async ($, on) => {
   const s = stubEngine(on)

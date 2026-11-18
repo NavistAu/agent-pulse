@@ -288,6 +288,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.next()
 		case "enter":
 			return m, m.goTo()
+		case "i":
+			if r, ok := m.selected(); ok && r.Ended.IsZero() && r.Pane.ID != "" {
+				socket, pane := m.socket, r.Pane.ID
+				return m, func() tea.Msg { _ = tmux.TogglePark(socket, pane); return nil }
+			}
 		default:
 			if n, err := strconv.Atoi(k); err == nil && len(k) == 1 {
 				m.window(n)
@@ -368,7 +373,7 @@ func (m *model) Render() string {
 		out = append(out, fit(s, w))
 	}
 
-	foot := dim.Render(" ↑↓ select  ⏎ go  n needs you  q quit")
+	foot := dim.Render(" ↑↓ select  ⏎ go  n needs you  i park  q quit")
 	if m.note != "" {
 		foot = " " + amber.Render(m.note)
 	}

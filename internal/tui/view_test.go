@@ -68,6 +68,25 @@ func TestClassify(t *testing.T) {
 	}
 }
 
+func TestASetAsideAgentRecedesUnlessItAsks(t *testing.T) {
+	seen := map[string]Seen{"s": {Seq: 1, At: t0}}
+	done := row("awaiting", nil)
+	done.Pane.Parked = true
+	if st := Classify(done, seen, t0); st.Word != "park" || st.Needs || !st.Idle {
+		t.Errorf("parked done: %+v", st)
+	}
+	wait := row("background", func(r *record.Record) { r.Background = []record.Bg{{Type: "shell"}}; r.LastRequest = ago(time.Hour) })
+	wait.Pane.Collapsed = true
+	if st := Classify(wait, seen, t0); st.Word != "min" || st.Needs || st.Spin == nil {
+		t.Errorf("collapsed miss: %+v", st)
+	}
+	asks := row("blocked", func(r *record.Record) { r.Blocked = map[string]record.Cause{"x": {Reason: "question"}} })
+	asks.Pane.Parked = true
+	if st := Classify(asks, seen, t0); st.Word != "asks" || !st.Needs {
+		t.Errorf("parked asks: %+v", st)
+	}
+}
+
 func TestListLaysOutWindowsAgentsAndCounts(t *testing.T) {
 	a := row("blocked", func(r *record.Record) {
 		r.Session = "a"

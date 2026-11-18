@@ -63,6 +63,16 @@ async function ringBell($: EngineInterface) {
   if (tty) await $.fs.write(tty, '\x07')
 }
 
+// The person set this pane aside: parked it (@pulse_idle, M-i) or collapsed it (@precollapse_h, M-m).
+// It still rings for what blocks on them, never for done, and is never kept warm.
+async function parked($: EngineInterface) {
+  const t = await paneInfo($)
+  if (!t) return false
+  const r = await run($, ['tmux', '-S', t.socket, 'display-message', '-p', '-t', t.pane, '#{@pulse_idle}|#{@precollapse_h}'])
+  const [idle, collapsed] = ok(r) ? r!.stdout.trim().split('|') : []
+  return idle === '1' || !!collapsed
+}
+
 // A request file in the claude-toast queue (a LaunchAgent hands it to alerter), as sidecar does.
 async function toast($: EngineInterface, pane: string, args: string[]) {
   const id = pane.replace('%', '')
@@ -88,6 +98,7 @@ export function tmuxConf(root: string) {
     '',
     `%hidden PULSE="${root}/bin/pulse"`,
     '',
+    `bind -N '[120 Pane tools] pulse: park this agent (idle on purpose), or unpark it' -n M-i run -b "$PULSE park #{pane_id}"`,
     `bind -N '[250 Window] pulse sidebar' -n C-M-s run -b "$PULSE sidebar"`,
     `bind -N '[350 Session] pulse sidebar, every window' s run -b "$PULSE sidebar --all"`,
     `bind -N '[350 Session] pulse popup' C-p display-popup -E -w 90% -h 70% "$PULSE tui --popup"`,
@@ -157,9 +168,9 @@ async function publishOnce($: EngineInterface) {
   if (!ok(put)) $.ui.log(`pulse: comb put failed: ${put?.stderr.trim() ?? 'did not run'}`, { to: 'debug' })
   const b = bell(prev, state, L.belled)
   if (b === 'normal') L.belled = true // saved with the next publish
-  if (b) await ringBell($).catch(() => {})
+  if (b === 'critical' || (b === 'normal' && !await parked($))) await ringBell($).catch(() => {})
   if (reason !== toasted) await setToast($, reason)
-  if (keepaliveDue(L, state, rec.cacheTtl, now) && await $.env.get('PULSE_KEEPALIVE') !== '0') {
+  if (keepaliveDue(L, state, rec.cacheTtl, now) && await $.env.get('PULSE_KEEPALIVE') !== '0' && !await parked($)) {
     keepaliveSent(L, now)
     await $.state.set(LANES, L)
     void $.prompt.submit({ text: KEEPALIVE }).catch(() => {})

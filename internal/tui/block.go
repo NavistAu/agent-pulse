@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -106,7 +107,13 @@ func windowLines(rows []Row, multi bool, seen map[string]Seen, now time.Time, se
 	// the top-left corner, its name on the top edge, its left edge runs down the first column, and the
 	// last line closes it.
 	head := idxStyle.Render(idx) + " " + nameStyle.Render(label) + " "
-	out := []Line{{Text: shade(head+barStyle.Render(strings.Repeat("─", max(0, w-ansi.StringWidth(head)))), here)}}
+	rule := max(0, w-ansi.StringWidth(head))
+	tail := ""
+	if dir := project(rows[0].Rec.Cwd); dir != "" && rule >= len([]rune(dir))+6 { // right-aligned, with a rule each side
+		tail = " " + dim.Render(dir) + " " + barStyle.Render("─")
+		rule -= ansi.StringWidth(tail)
+	}
+	out := []Line{{Text: shade(head+barStyle.Render(strings.Repeat("─", rule))+tail, here)}}
 	for k, r := range rows {
 		bg := here
 		if sel == r.Rec.Session {
@@ -123,6 +130,26 @@ func windowLines(rows []Row, multi bool, seen map[string]Seen, now time.Time, se
 		}
 	}
 	return out
+}
+
+// project is where a window's work lives, as its parent and own folder ("personal/pulse"); a worktree
+// under <repo>/.worktrees/ counts as its repo.
+func project(cwd string) string {
+	if i := strings.Index(cwd, "/.worktrees/"); i >= 0 {
+		cwd = cwd[:i]
+	}
+	cwd = strings.TrimSuffix(cwd, "/")
+	if cwd == "" {
+		return ""
+	}
+	if cwd == homeDir {
+		return "~"
+	}
+	base, parent := filepath.Base(cwd), filepath.Dir(cwd)
+	if parent == homeDir {
+		return "~/" + base
+	}
+	return filepath.Base(parent) + "/" + base
 }
 
 // Segment widths on an agent's first line. Like a meter's segment display, each piece of

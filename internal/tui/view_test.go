@@ -301,3 +301,24 @@ func TestModelLettersKeepABlankCellAfterThem(t *testing.T) {
 		t.Errorf("counts: %q", got)
 	}
 }
+
+func TestTheWindowRuleNamesItsProject(t *testing.T) {
+	for in, want := range map[string]string{
+		homeDir + "/ws/claude/plugins/personal/pulse":                      "personal/pulse",
+		homeDir + "/ws/claude/plugins/personal/pulse/.worktrees/attention": "personal/pulse",
+		homeDir + "/Scratch": "~/Scratch",
+		"":                   "",
+	} {
+		if got := project(in); got != want {
+			t.Errorf("%q: got %q want %q", in, got, want)
+		}
+	}
+	r := row("awaiting", func(r *record.Record) { r.Cwd = "/x/ws/pulse" })
+	head := ansi.Strip(List([]Row{r}, map[string]Seen{"s": {Seq: 1, At: t0}}, t0, "", 40)[0].Text)
+	if !strings.HasSuffix(head, "─ ws/pulse ─") || ansi.StringWidth(head) != 40 {
+		t.Errorf("head %q", head)
+	}
+	if head := ansi.Strip(List([]Row{r}, nil, t0, "", 12)[0].Text); strings.Contains(head, "pulse") {
+		t.Errorf("too narrow for the project, still shown: %q", head)
+	}
+}

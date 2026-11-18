@@ -118,9 +118,10 @@ export const REAP_AFTER = 30_000 // a subagent the engine does not list yet may 
 
 // The engine's own list of agents settles what SubagentStop may never say: a subagent interrupted
 // mid-tool, or lost to a reload, ends with no Stop. One it lists as ended, or no longer lists, goes.
-// The rest take the engine's status and when they last moved: their token count grew (the engine
-// samples it every few seconds; a background subagent reports no lastRequest), or a model request.
-export function reapSubagents(l: Lanes, listed: readonly { id: string; status: string; tokenCount?: number; lastRequest?: { at: number } }[], now: number) {
+// The rest take the engine's status and when they last moved: their transcript was last written
+// (`written`, by agent id), their token count grew, or a model request. A background subagent's
+// list entry carries neither of the last two in practice, so the transcript is what tells.
+export function reapSubagents(l: Lanes, listed: readonly { id: string; status: string; tokenCount?: number; lastRequest?: { at: number } }[], now: number, written: Readonly<Record<string, number>> = {}) {
   const byId = new Map(listed.map(a => [a.id, a]))
   for (const [id, s] of Object.entries(l.subagents ?? {})) {
     const a = byId.get(id)
@@ -135,6 +136,7 @@ export function reapSubagents(l: Lanes, listed: readonly { id: string; status: s
       s.tokens = a.tokenCount
     }
     if (a?.lastRequest) s.movedAt = Math.max(s.movedAt ?? 0, a.lastRequest.at)
+    if (written[id]) s.movedAt = Math.max(s.movedAt ?? 0, written[id])
   }
 }
 

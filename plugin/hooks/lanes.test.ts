@@ -332,6 +332,8 @@ test('a subagent the engine lists as ended, or no longer lists, is reaped; a jus
   expect(l.subagents!.running.movedAt).toBe(100_000) // a first reading starts the quiet clock
   reapSubagents(l, [{ id: 'held', status: 'waiting' }, { id: 'running', status: 'running', tokenCount: 12 }, { id: 'fresh', status: 'running' }], 105_000)
   expect(l.subagents!.running).toMatchObject({ tokens: 12, movedAt: 105_000 })
+  reapSubagents(l, [{ id: 'held', status: 'waiting' }, { id: 'running', status: 'running', tokenCount: 12 }, { id: 'fresh', status: 'running' }], 110_000, { fresh: 108_000 })
+  expect(l.subagents!.fresh.movedAt).toBe(108_000) // its transcript was written
   expect(derive(l, 100_000)).toBe('background')
   reapSubagents(l, [], 200_000)
   expect(derive(l, 200_000)).toBe('awaiting') // an interrupted subagent no longer spins forever

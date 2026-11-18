@@ -141,7 +141,7 @@ async function publishOnce($: EngineInterface) {
   if (ended.has(session)) return // a heartbeat or a late publish after session.end: the id is still the old one
   const now = await $.clock.now()
   const listed = await $.agent.list().catch(() => undefined) // none read: keep what the events said
-  if (listed) reapSubagents(L, listed, now)
+  if (listed) reapSubagents(L, listed, now, Object.keys(L.subagents ?? {}).length ? await subagentWrites($) : {})
   const state = derive(L, now)
   const prev = published?.state
   const toasted = published?.toast
@@ -179,6 +179,20 @@ async function publishOnce($: EngineInterface) {
     await $.state.set(LANES, L)
     void $.prompt.submit({ text: KEEPALIVE }).catch(() => {})
   }
+}
+
+// When each subagent's transcript was last written, by agent id: `<transcript>/subagents/agent-<id>.jsonl`.
+// shortcut: the folder layout is the engine's convention, not an API; read progress from the engine
+// once its agent list reports a background subagent's requests.
+async function subagentWrites($: EngineInterface): Promise<Record<string, number>> {
+  const t = await $.session.info().then(i => i.transcriptPath, () => undefined)
+  if (!t) return {}
+  const out: Record<string, number> = {}
+  for (const e of await $.fs.list(`${t.replace(/\.jsonl$/, '')}/subagents`).catch(() => [])) {
+    const m = /^agent-(.+)\.jsonl$/.exec(e.name)
+    if (m && e.kind === 'file') out[m[1]!] = e.mtimeMs
+  }
+  return out
 }
 
 // The name other agents send to (SendMessage `to`), from Claude Code's session registry: set by /rename

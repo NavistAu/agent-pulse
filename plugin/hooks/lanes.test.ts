@@ -327,8 +327,11 @@ test('a subagent the engine lists as ended, or no longer lists, is reaped; a jus
   for (const id of ['done', 'gone', 'fresh', 'held', 'running']) subagentStart(l, id, 'general-purpose', id === 'fresh' ? 90_000 : 0)
   reapSubagents(l, [{ id: 'done', status: 'completed' }, { id: 'held', status: 'waiting' }, { id: 'running', status: 'running' }], 100_000)
   expect(Object.keys(l.subagents!).sort()).toEqual(['fresh', 'held', 'running'])
-  reapSubagents(l, [{ id: 'held', status: 'waiting', lastRequest: { at: 5 } }, { id: 'running', status: 'running' }, { id: 'fresh', status: 'running' }], 100_000)
-  expect(l.subagents!.held).toMatchObject({ status: 'waiting', lastRequest: 5 })
+  reapSubagents(l, [{ id: 'held', status: 'waiting', lastRequest: { at: 5 } }, { id: 'running', status: 'running', tokenCount: 10 }, { id: 'fresh', status: 'running' }], 100_000)
+  expect(l.subagents!.held).toMatchObject({ status: 'waiting', movedAt: 5 })
+  expect(l.subagents!.running.movedAt).toBeUndefined() // a first token reading is a baseline
+  reapSubagents(l, [{ id: 'held', status: 'waiting' }, { id: 'running', status: 'running', tokenCount: 12 }, { id: 'fresh', status: 'running' }], 105_000)
+  expect(l.subagents!.running).toMatchObject({ tokens: 12, movedAt: 105_000 })
   expect(derive(l, 100_000)).toBe('background')
   reapSubagents(l, [], 200_000)
   expect(derive(l, 200_000)).toBe('awaiting') // an interrupted subagent no longer spins forever

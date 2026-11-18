@@ -7,7 +7,7 @@ export type BgTask = {
   firstSeen: number
 }
 export type Cron = { id: string; schedule: string; recurring: boolean; prompt: string }
-export type Sub = { type: string; model: string; startedAt: number; status?: string; lastRequest?: number } // status, lastRequest: from the engine's agent list
+export type Sub = { type: string; model: string; startedAt: number; status?: string; tokens?: number; movedAt?: number } // from the engine's agent list: its status, token count, and when either last grew
 export type Cause ={ reason: string; agent: string; turn: string; visibleAt: number }
 
 export type Lanes = {

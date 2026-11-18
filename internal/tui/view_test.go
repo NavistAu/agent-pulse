@@ -44,10 +44,12 @@ func TestClassify(t *testing.T) {
 		})},
 		{"cmpct", row("working", func(r *record.Record) { r.Compacting = ago(time.Second) })},
 		{"subs", row("background", func(r *record.Record) {
-			r.Subagents = map[string]record.Sub{"a": {Type: "Explore", LastRequest: ago(time.Minute)}}
+			r.Subagents = map[string]record.Sub{"a": {Type: "Explore", Status: "running", MovedAt: ago(time.Minute)}}
 		})},
 		// a subagent that has not asked the model anything for an hour is held, hung or forgotten
-		{"quiet", row("background", func(r *record.Record) { r.Subagents = map[string]record.Sub{"a": {LastRequest: ago(time.Hour)}} })},
+		{"quiet", row("background", func(r *record.Record) {
+			r.Subagents = map[string]record.Sub{"a": {Status: "running", MovedAt: ago(time.Hour)}}
+		})},
 		{"waits", row("background", func(r *record.Record) { r.Background = []record.Bg{{Type: "shell"}} })},
 		{"peer", row("waiting", nil)},
 		{"miss", row("background", func(r *record.Record) { r.Subagents = map[string]record.Sub{"a": {}}; r.LastRequest = ago(time.Hour) })},

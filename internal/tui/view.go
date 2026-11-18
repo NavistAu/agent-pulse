@@ -251,7 +251,7 @@ func classify(r Row, seen map[string]Seen, now time.Time) Status {
 			w.Spin = shellFrames
 			return cold(w, rec, left, hasCache)
 		}
-		if at := subProgress(rec); now.Sub(time.UnixMilli(at)) > subQuiet {
+		if at := subProgress(rec, now); now.Sub(time.UnixMilli(at)) > subQuiet {
 			// its subagents exist but none has asked the model anything lately: held, hung or forgotten
 			return cold(Status{Word: "quiet", Glyph: "◌", Style: amber.Bold(true), Needs: true,
 				Detail: "its subagents have been quiet for " + dur(age(at, now))}, rec, left, hasCache)
@@ -305,11 +305,15 @@ func bgKind(b record.Bg) string {
 // subQuiet is how long a subagent may go without a model request before it counts as quiet.
 const subQuiet = 5 * time.Minute
 
-// subProgress is when any of a session's subagents last moved: its last model request, else its start.
-func subProgress(rec record.Record) int64 {
+// subProgress is when any of a session's subagents last moved, else started. A subagent pulse has
+// no reading for (a mod too old to send one) counts as moving now: no reading is no evidence.
+func subProgress(rec record.Record, now time.Time) int64 {
 	var at int64
 	for _, s := range rec.Subagents {
-		at = max(at, s.StartedAt, s.LastRequest)
+		if s.Status == "" {
+			return now.UnixMilli()
+		}
+		at = max(at, s.StartedAt, s.MovedAt)
 	}
 	return at
 }

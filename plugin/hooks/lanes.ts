@@ -118,11 +118,18 @@ export const REAP_AFTER = 30_000 // a subagent the engine does not list yet may 
 
 // The engine's own list of agents settles what SubagentStop may never say: a subagent interrupted
 // mid-tool, or lost to a reload, ends with no Stop. One it lists as ended, or no longer lists, goes.
-export function reapSubagents(l: Lanes, listed: readonly { id: string; status: string }[], now: number) {
-  const status = new Map(listed.map(a => [a.id, a.status]))
+// The rest take the engine's status and their last model request: whether they still move.
+export function reapSubagents(l: Lanes, listed: readonly { id: string; status: string; lastRequest?: { at: number } }[], now: number) {
+  const byId = new Map(listed.map(a => [a.id, a]))
   for (const [id, s] of Object.entries(l.subagents ?? {})) {
-    const st = status.get(id)
-    if (st === 'completed' || st === 'failed' || st === 'killed' || (st === undefined && now - s.startedAt > REAP_AFTER)) delete l.subagents![id]
+    const a = byId.get(id)
+    const st = a?.status
+    if (st === 'completed' || st === 'failed' || st === 'killed' || (st === undefined && now - s.startedAt > REAP_AFTER)) {
+      delete l.subagents![id]
+      continue
+    }
+    if (st) s.status = st
+    if (a?.lastRequest) s.lastRequest = a.lastRequest.at
   }
 }
 

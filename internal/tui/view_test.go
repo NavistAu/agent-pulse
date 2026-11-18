@@ -43,7 +43,11 @@ func TestClassify(t *testing.T) {
 			r.Fg = map[string]record.Fg{"c": {Tool: "Bash", StartedAt: ago(5 * time.Minute)}}
 		})},
 		{"cmpct", row("working", func(r *record.Record) { r.Compacting = ago(time.Second) })},
-		{"subs", row("background", func(r *record.Record) { r.Subagents = map[string]record.Sub{"a": {Type: "Explore"}} })},
+		{"subs", row("background", func(r *record.Record) {
+			r.Subagents = map[string]record.Sub{"a": {Type: "Explore", LastRequest: ago(time.Minute)}}
+		})},
+		// a subagent that has not asked the model anything for an hour is held, hung or forgotten
+		{"quiet", row("background", func(r *record.Record) { r.Subagents = map[string]record.Sub{"a": {LastRequest: ago(time.Hour)}} })},
 		{"waits", row("background", func(r *record.Record) { r.Background = []record.Bg{{Type: "shell"}} })},
 		{"peer", row("waiting", nil)},
 		{"miss", row("background", func(r *record.Record) { r.Subagents = map[string]record.Sub{"a": {}}; r.LastRequest = ago(time.Hour) })},
@@ -192,7 +196,7 @@ func TestTextColoursMeetAAA(t *testing.T) {
 
 func TestASessionSpinsWhileAnyOfItsOwnWorkRuns(t *testing.T) {
 	seen := map[string]Seen{"s": {Seq: 1, At: t0}}
-	subs := row("background", func(r *record.Record) { r.Subagents = map[string]record.Sub{"a": {}} })
+	subs := row("background", func(r *record.Record) { r.Subagents = map[string]record.Sub{"a": {StartedAt: ago(time.Minute)}} })
 	shell := row("background", func(r *record.Record) { r.Background = []record.Bg{{Type: "shell"}} })
 	done := row("awaiting", nil)
 	if Classify(subs, seen, t0).Spin == nil || Classify(shell, seen, t0).Spin == nil || Classify(done, seen, t0).Spin != nil {

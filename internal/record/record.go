@@ -39,10 +39,13 @@ type Cron struct {
 }
 
 // Sub is a running subagent; Model is "" when it runs on its definition's default.
+// Status and LastRequest come from the engine's agent list; LastRequest is 0 before its first request.
 type Sub struct {
-	Type      string `json:"type"`
-	Model     string `json:"model"`
-	StartedAt int64  `json:"startedAt"`
+	Type        string `json:"type"`
+	Model       string `json:"model"`
+	StartedAt   int64  `json:"startedAt"`
+	Status      string `json:"status"`
+	LastRequest int64  `json:"lastRequest"`
 }
 
 type Tasks struct {

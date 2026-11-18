@@ -251,6 +251,11 @@ func classify(r Row, seen map[string]Seen, now time.Time) Status {
 			w.Spin = shellFrames
 			return cold(w, rec, left, hasCache)
 		}
+		if at := subProgress(rec); now.Sub(time.UnixMilli(at)) > subQuiet {
+			// its subagents exist but none has asked the model anything lately: held, hung or forgotten
+			return cold(Status{Word: "quiet", Glyph: "◌", Style: amber.Bold(true), Needs: true,
+				Detail: "its subagents have been quiet for " + dur(age(at, now))}, rec, left, hasCache)
+		}
 		return cold(Status{Word: "subs", Glyph: "◌", Style: text, Spin: agentFrames, Detail: "main idle while its subagents run"}, rec, left, hasCache)
 	case "working":
 		switch {
@@ -295,6 +300,18 @@ func bgKind(b record.Bg) string {
 		}
 	}
 	return "job"
+}
+
+// subQuiet is how long a subagent may go without a model request before it counts as quiet.
+const subQuiet = 5 * time.Minute
+
+// subProgress is when any of a session's subagents last moved: its last model request, else its start.
+func subProgress(rec record.Record) int64 {
+	var at int64
+	for _, s := range rec.Subagents {
+		at = max(at, s.StartedAt, s.LastRequest)
+	}
+	return at
 }
 
 // lastStarted is when the newest of a session's background work began: how long since it last set

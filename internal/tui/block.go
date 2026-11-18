@@ -231,7 +231,7 @@ func agentLines(r Row, last bool, bar, nameColour string, idle bool, seen map[st
 	clock := ""
 	switch {
 	case ended:
-	case st.Word == "waits" || st.Word == "miss" || st.Word == "subs":
+	case st.Word == "waits" || st.Word == "miss" || st.Word == "subs" || st.Word == "quiet":
 		// waiting on its own work: how long since it last set any going, to spot a stall
 		if at := lastStarted(rec); at > 0 {
 			clock = dur(age(at, now))

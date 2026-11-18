@@ -7,7 +7,7 @@ export type BgTask = {
   firstSeen: number
 }
 export type Cron = { id: string; schedule: string; recurring: boolean; prompt: string }
-export type Sub = { type: string; model: string; startedAt: number; status?: string; tokens?: number; movedAt?: number } // from the engine's agent list: its status, token count, and when either last grew
+export type Sub = { type: string; model: string; startedAt: number; status?: string; movedAt?: number } // status: the engine's agent list's; movedAt: when its transcript was last written
 export type Cause ={ reason: string; agent: string; turn: string; visibleAt: number }
 
 export type Lanes = {
@@ -41,6 +41,7 @@ declare module 'claude-code' {
   interface PluginState {
     pulse: {
       lanes: Lanes // the session's lanes, kept across mod reloads (hooks/lanes.ts)
+      generation: number // bumped by each load of the mod, so an older load's leftover heartbeat stops
       published: { state: State; since: number; seq: number; toast?: string } | null // null after a /clear; the last state published (and reason toasted), so a reload neither re-rings nor resets `since`
     }
   }

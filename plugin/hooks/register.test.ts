@@ -165,9 +165,9 @@ test('/clear deletes the old node', async ($, on) => {
 
 test('lanes survive a reload through $.state', async ($, on) => {
   const s = stubEngine(on)
-  on('state.get', (_$, e) => e.key === 'lanes'
+  on('state.get', (_$, e, next) => e.key === 'lanes'
     ? { value: { value: { ...emptyLanes, background: [{ id: 'b1', type: 'shell', status: 'running', description: 'd', firstSeen: 5 }] }, version: 1 } }
-    : { value: { value: { state: 'background', since: 5, seq: 3 }, version: 1 } })
+    : e.key === 'published' ? { value: { value: { state: 'background', since: 5, seq: 3 }, version: 1 } } : next(e))
   await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
   expect((await s.look())).toMatchObject({ state: 'background', since: 5, seq: 4 })
   expect(s.files['/dev/ttys009']).toBeUndefined()
@@ -423,4 +423,17 @@ test('the record carries the name other agents message the session by, found in 
   s.files['/h/.claude/sessions/88.json'] = JSON.stringify({ sessionId: 's1', name: 'renamed' }) // a /rename
   await s.clock.advance(5000)
   expect((await s.look()).address).toBe('renamed')
+})
+
+test('a newer load of the mod stops the older one publishing', async ($, on) => {
+  let newer = false // flips when a reload's newer load takes over
+  on('state.get', (_$, e, next) => newer && e.key === 'generation' ? { value: { value: 99, version: 9 } } : next(e))
+  const s = stubEngine(on)
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await s.look()
+  newer = true
+  const before = s.puts().length
+  await s.clock.advance(20_000)
+  await s.clock.settle()
+  expect(s.puts().length).toBe(before)
 })

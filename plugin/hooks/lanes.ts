@@ -116,26 +116,21 @@ export function subagentStop(l: Lanes, id: string) {
 
 export const REAP_AFTER = 30_000 // a subagent the engine does not list yet may only just have started
 
-// The engine's own list of agents settles what SubagentStop may never say: a subagent interrupted
-// mid-tool, or lost to a reload, ends with no Stop. One it lists as ended, or no longer lists, goes.
-// The rest take the engine's status and when they last moved: their transcript was last written
-// (`written`, by agent id), their token count grew, or a model request. A background subagent's
-// list entry carries neither of the last two in practice, so the transcript is what tells.
-export function reapSubagents(l: Lanes, listed: readonly { id: string; status: string; tokenCount?: number; lastRequest?: { at: number } }[], now: number, written: Readonly<Record<string, number>> = {}) {
-  const byId = new Map(listed.map(a => [a.id, a]))
-  for (const [id, s] of Object.entries(l.subagents ?? {})) {
-    const a = byId.get(id)
-    const st = a?.status
-    if (st === 'completed' || st === 'failed' || st === 'killed' || (st === undefined && now - s.startedAt > REAP_AFTER)) {
-      delete l.subagents![id]
-      continue
-    }
-    if (st) s.status = st
-    if (a?.tokenCount !== undefined && a.tokenCount !== s.tokens) {
-      s.movedAt = now // the first reading counts too: quiet is then measured from when pulse first saw it
-      s.tokens = a.tokenCount
-    }
-    if (a?.lastRequest) s.movedAt = Math.max(s.movedAt ?? 0, a.lastRequest.at)
+const ENDED = new Set(['completed', 'failed', 'killed'])
+
+// The engine's own list of agents is the truth about subagents; the Subagent events only add the
+// model asked for. A subagent interrupted mid-tool, or lost to a reload, ends with no SubagentStop,
+// and one started across a reload has no SubagentStart: the list settles both. One it lists as
+// ended, or no longer lists, goes; one it lists live that pulse never heard start joins.
+// Each takes the engine's status, and moves when its transcript is written (`written`, by agent id):
+// the list carries no token count or request time for a background subagent.
+export function syncSubagents(l: Lanes, listed: readonly { id: string; status: string; type: string }[], now: number, written: Readonly<Record<string, number>> = {}) {
+  const subs = (l.subagents ??= {})
+  const live = new Map(listed.filter(a => a.type !== 'teammate' && !ENDED.has(a.status)).map(a => [a.id, a]))
+  for (const [id, s] of Object.entries(subs)) if (!live.has(id) && now - s.startedAt > REAP_AFTER) delete subs[id]
+  for (const [id, a] of live) {
+    const s = (subs[id] ??= { type: a.type, model: '', startedAt: written[id] ?? now })
+    s.status = a.status
     if (written[id]) s.movedAt = Math.max(s.movedAt ?? 0, written[id])
   }
 }

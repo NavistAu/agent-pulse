@@ -4,12 +4,13 @@ import type { EngineInterface, ProcessRunInit, Register, Timer } from 'claude-co
 
 import {
   bell, callEnd, callStart, DEBOUNCE, derive, elicitation, elicitationDone, empty, failure, keepaliveDue, keepaliveSent, MAIN, permissionAsked,
-  permissionDenied, personPrompted, reapSubagents, record, ring, step, stop, subagentStart, subagentStop, task, turnEnd, turnStart,
+  permissionDenied, personPrompted, syncSubagents, record, ring, step, stop, subagentStart, subagentStop, task, turnEnd, turnStart,
   type Lanes, type State,
 } from './lanes'
 
 const LANES = { plugin: 'pulse', key: 'lanes' } as const
 const PUBLISHED = { plugin: 'pulse', key: 'published' } as const
+const GENERATION = { plugin: 'pulse', key: 'generation' } as const
 const HEARTBEAT = 5000
 const TTL = '15s' // comb drops a session that stops renewing within ~2× this
 // The prompt cache's lifetime, as the engine picks it: an hour when ENABLE_PROMPT_CACHING_1H is set
@@ -31,6 +32,9 @@ let tty: string | undefined
 let branch: string | undefined
 let heartbeat: Timer | undefined
 let version: string | undefined
+// Which load of this mod this is. A reload starts a new one, but the old one's heartbeat timer keeps
+// firing: each publish checks it is still the newest load, else stops, so two never take turns.
+let generation = 0
 
 const key = (session: string) => `pulse.sessions.${session}`
 const ok = (r?: { exitCode: number }) => r?.exitCode === 0
@@ -137,11 +141,16 @@ function publish($: EngineInterface): Promise<void> {
 
 async function publishOnce($: EngineInterface) {
   await loadOnce($)
+  if (generation && ((await $.state.get(GENERATION)).value ?? 0) !== generation) {
+    heartbeat?.cancel()
+    heartbeat = undefined
+    return
+  }
   const session = await $.session.id()
   if (ended.has(session)) return // a heartbeat or a late publish after session.end: the id is still the old one
   const now = await $.clock.now()
   const listed = await $.agent.list().catch(() => undefined) // none read: keep what the events said
-  if (listed) reapSubagents(L, listed, now, Object.keys(L.subagents ?? {}).length ? await subagentWrites($) : {})
+  if (listed) syncSubagents(L, listed, now, listed.length ? await subagentWrites($) : {})
   const state = derive(L, now)
   const prev = published?.state
   const toasted = published?.toast
@@ -259,6 +268,8 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const r = await next(e)
     await loadOnce($)
+    generation = ((await $.state.get(GENERATION)).value ?? 0) + 1
+    await $.state.set(GENERATION, generation)
     await $.tool.register(RING_TOOL)
     heartbeat?.cancel()
     heartbeat = $.clock.every(HEARTBEAT, () => void publish($))

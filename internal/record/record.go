@@ -61,6 +61,12 @@ type Cause struct {
 	At     int64  `json:"at"`
 }
 
+// Rang is the last bell the session rang; At is 0 when none since the person last prompted it.
+type Rang struct {
+	At       int64 `json:"at"`
+	Critical bool  `json:"critical"`
+}
+
 type Tmux struct {
 	Socket string `json:"socket"`
 	Pane   string `json:"pane"`
@@ -98,6 +104,7 @@ type Record struct {
 	BackgroundUncertain bool             `json:"backgroundUncertain"`
 	Crons               []Cron           `json:"crons"`
 	Blocked             map[string]Cause `json:"blocked"`
+	Rang                Rang             `json:"rang"`
 }
 
 // Decode turns the SDK's value of pulse.sessions (nil when there are none) into the records

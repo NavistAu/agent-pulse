@@ -31,6 +31,7 @@ export type Lanes = {
   tasks?: { created: number; completed: number } // the session's task list, for a progress bar
   keepalive?: { count: number; at: number } // keepalive turns pulse sent while the session waited on its own work, and the last
   compacting?: number // when the main conversation's compaction began, epoch ms; absent when none runs
+  rang?: { at: number; critical: boolean } // the last bell this session rang, so the sidebar can say which agent it was
 
 }
 

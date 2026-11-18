@@ -34,13 +34,14 @@ type model struct {
 	recs   []record.Record
 	panes  map[string]tmux.Pane
 	seen   map[string]Seen
-	ghosts map[string]Row      // sessions that disappeared, kept for ghostFor
-	costs  map[string][]sample // one cost reading per burnStep, for the burn sparkline
-	sel    string              // the selected session's id: selection follows the session
-	focus  string              // the session in the person's current pane, as last seen
-	offset int                 // first list line shown
-	lines  []Line              // the list as last drawn, for clicks
-	listAt int                 // the screen row the list starts on
+	ghosts map[string]Row       // sessions that disappeared, kept for ghostFor
+	been   map[string]time.Time // when the person was last in each session's pane
+	costs  map[string][]sample  // one cost reading per burnStep, for the burn sparkline
+	sel    string               // the selected session's id: selection follows the session
+	focus  string               // the session in the person's current pane, as last seen
+	offset int                  // first list line shown
+	lines  []Line               // the list as last drawn, for clicks
+	listAt int                  // the screen row the list starts on
 	w, h   int
 	now    time.Time
 	popup  bool   // enter jumps and quits; a sidebar stays
@@ -59,7 +60,7 @@ const (
 
 func newModel(socket string) *model {
 	return &model{socket: socket, status: "connecting", seen: map[string]Seen{}, ghosts: map[string]Row{},
-		costs: map[string][]sample{}, now: time.Now(), w: 40, h: 40}
+		costs: map[string][]sample{}, been: map[string]time.Time{}, now: time.Now(), w: 40, h: 40}
 }
 
 func tick() tea.Cmd { return tea.Tick(refresh, func(t time.Time) tea.Msg { return tickMsg(t) }) }
@@ -72,6 +73,9 @@ func (m *model) rows() []Row {
 		rows = append(rows, g)
 	}
 	sortRows(rows)
+	for i, r := range rows {
+		rows[i].Rang = r.Rec.Rang.At > 0 && time.UnixMilli(r.Rec.Rang.At).After(m.been[r.Rec.Session])
+	}
 	return rows
 }
 
@@ -104,6 +108,13 @@ func (m *model) apply(s snapMsg) {
 // follow moves the selection to the person's current pane whenever their focus moves; between
 // moves, the keys move it.
 func (m *model) follow() {
+	// shortcut: the active pane of every session's active window counts as visited, attached or not;
+	// read session_attached if a detached session's bells go unmarked.
+	for _, r := range Rows(m.recs, m.panes) {
+		if r.Pane.Active && r.Pane.WindowActive {
+			m.been[r.Rec.Session] = m.now
+		}
+	}
 	if h := m.home(); h != m.focus || m.sel == "" {
 		m.focus, m.sel = h, h
 	}

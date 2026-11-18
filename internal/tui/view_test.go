@@ -68,6 +68,21 @@ func TestClassify(t *testing.T) {
 	}
 }
 
+func TestTheAgentThatRangIsMarkedUntilThePersonVisitsIt(t *testing.T) {
+	m := newModel("s")
+	rec := row("awaiting", func(r *record.Record) { r.Rang = record.Rang{At: ago(time.Second)} }).Rec
+	away := map[string]tmux.Pane{"%1": {ID: "%1", Session: "0", Window: 1}}
+	m.apply(snapMsg{recs: []record.Record{rec}, panes: away, at: t0})
+	if !m.rows()[0].Rang || !strings.Contains(ansi.Strip(List(m.rows(), m.seen, t0, "", 44)[1].Text), bellGlyph) {
+		t.Fatal("an unvisited bell should be marked")
+	}
+	here := map[string]tmux.Pane{"%1": {ID: "%1", Session: "0", Window: 1, Active: true, WindowActive: true}}
+	m.apply(snapMsg{recs: []record.Record{rec}, panes: here, at: t0})
+	if m.rows()[0].Rang {
+		t.Fatal("visiting the pane clears the mark")
+	}
+}
+
 func TestASetAsideAgentRecedesUnlessItAsks(t *testing.T) {
 	seen := map[string]Seen{"s": {Seq: 1, At: t0}}
 	done := row("awaiting", nil)

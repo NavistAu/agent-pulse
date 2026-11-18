@@ -154,6 +154,10 @@ async function publishOnce($: EngineInterface) {
   const address = await ownAddress($)
   const usage = await $.session.usage().catch(() => undefined)
   const model = await $.session.model().catch(() => undefined)
+  const b = bell(prev, state, L.belled)
+  if (b === 'normal') L.belled = true
+  const rings = b === 'critical' || (b === 'normal' && !await parked($))
+  if (rings) L.rang = { at: now, critical: b === 'critical' } // in this record, so the sidebar can say who rang
   const rec = record(L, {
     session, cwd, branch, tmux: await paneInfo($), since, seq, cacheTtl: await cacheTtl($), bashTimeout: Number(await $.env.get('BASH_DEFAULT_TIMEOUT_MS')) || 120_000,
     ...(usage ? { startedAt: usage.startedAt, context: usage.context, ...(usage.cost ? { cost: usage.cost.usd } : {}) } : {}),
@@ -166,9 +170,7 @@ async function publishOnce($: EngineInterface) {
   const put = await run($, ['comb', 'put', '--global', key(session), JSON.stringify(rec), '--ttl', TTL])
   // A failed put (exit 2: daemon unreachable, or it refused the data) still rings below; the next heartbeat retries.
   if (!ok(put)) $.ui.log(`pulse: comb put failed: ${put?.stderr.trim() ?? 'did not run'}`, { to: 'debug' })
-  const b = bell(prev, state, L.belled)
-  if (b === 'normal') L.belled = true // saved with the next publish
-  if (b === 'critical' || (b === 'normal' && !await parked($))) await ringBell($).catch(() => {})
+  if (rings) await ringBell($).catch(() => {})
   if (reason !== toasted) await setToast($, reason)
   if (keepaliveDue(L, state, rec.cacheTtl, now) && await $.env.get('PULSE_KEEPALIVE') !== '0' && !await parked($)) {
     keepaliveSent(L, now)

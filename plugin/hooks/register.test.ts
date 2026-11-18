@@ -71,6 +71,7 @@ test('a plain answer ends awaiting and rings the normal bell', async ($, on) => 
   expect(s.puts().at(-1)!.slice(0, 4)).toEqual(['comb', 'put', '--global', 'pulse.sessions.s1'])
   expect(s.puts().at(-1)!.slice(5)).toEqual(['--ttl', '15s'])
   expect(s.files['/dev/ttys009']).toBe('\x07')
+  expect(s.last().rang).toEqual({ at: expect.any(Number), critical: false }) // the record that rang says so
 })
 
 for (const [how, options] of [['parked', '1|'], ['collapsed', '|42']] as const) {

@@ -203,6 +203,13 @@ func agentLines(r Row, last bool, bar, nameColour string, idle bool, seen map[st
 	segs := " " + shellSeg(rec, ended) + " " + subSeg(rec, ended) + " " + fit(st.Style.Render(st.Word), segState)
 	nw := w - ansi.StringWidth(head) - ansi.StringWidth(segs)
 	shown := nameStyle.Render(Name(r))
+	if r.Rang { // it rang and the person has not been to it since
+		bs := green.Bold(true)
+		if rec.Rang.Critical {
+			bs = red.Bold(true)
+		}
+		shown = bs.Render(bellGlyph) + " " + shown
+	}
 	if a := rec.Address; a != "" && a != Name(r) { // named by its tag or bridge name: the address others message it by follows
 		shown += " " + dim.Render(a)
 	}
@@ -252,6 +259,7 @@ var (
 const (
 	shellGlyph = ""          // nf-oct-terminal
 	agentGlyph = "\U000f06a9" // nf-md-robot
+	bellGlyph  = "\uf0f3"     // nf-fa-bell
 )
 
 func shellSeg(rec record.Record, ended bool) string {

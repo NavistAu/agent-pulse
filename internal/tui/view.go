@@ -66,6 +66,7 @@ type Row struct {
 	Rec   record.Record
 	Pane  tmux.Pane
 	Ended time.Time
+	Rang  bool // it rang the bell since the person was last in its pane
 }
 
 // Seen is when a session's seq last changed, to spot a writer that stopped renewing.

@@ -210,6 +210,7 @@ export function personPrompted(l: Lanes) {
   delete l.peer
   delete l.belled
   delete l.keepalive
+  delete l.rang // the person answered it: nobody need ask which agent rang
 }
 
 // `belled`: the normal bell already rang since the person's last prompt; it does not ring again.
@@ -237,6 +238,6 @@ export function record(l: Lanes, m: Meta, now: number) {
     ...m, title: l.title, state: derive(l, now), lastRequest: l.lastRequest,
     main: l.main, compacting: l.compacting ?? 0, peer: l.peer ?? '', failed: l.failed ?? '',
     subagents: l.subagents ?? {}, keepalives: l.keepalive?.count ?? 0, tasks: l.tasks ?? { created: 0, completed: 0 }, fg: l.fg, agents: l.agents, background: l.background,
-    backgroundUncertain: l.uncertain, crons: l.crons, blocked: visible,
+    backgroundUncertain: l.uncertain, crons: l.crons, blocked: visible, rang: l.rang ?? { at: 0, critical: false },
   }
 }

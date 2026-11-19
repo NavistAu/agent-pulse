@@ -7,7 +7,8 @@ its own). The `pulse` binary draws tab badges and a popup tree from those record
 States: blocked (`!`, critical bell + toast) · working · unsure (a turn ended without a Stop) ·
 background · sleeping (only wakeups/crons pending) · awaiting (nothing pending: normal bell).
 
-The model can escalate with the `mcp__pulse__ring` tool; it clears on your next prompt.
+The model can escalate with the `mcp__pulse__ring` tool, or say it cannot go on without you with
+`mcp__pulse__wait` (shown as `you`, red, one bell, no keepalive); both clear on your next prompt.
 
 Check it: `comb get --global pulse.sessions`.
 

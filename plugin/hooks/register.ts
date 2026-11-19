@@ -4,7 +4,7 @@ import type { EngineInterface, ProcessRunInit, Register, Timer } from 'claude-co
 
 import {
   bell, callEnd, callStart, DEBOUNCE, derive, elicitation, elicitationDone, empty, failure, keepaliveDue, keepaliveSent, MAIN, permissionAsked,
-  permissionDenied, personPrompted, syncSubagents, syncShells, hungWork, record, ring, step, stop, subagentStart, subagentStop, task, turnEnd, turnStart,
+  permissionDenied, personPrompted, syncSubagents, syncShells, hungWork, record, ring, waitOn, step, stop, subagentStart, subagentStop, task, turnEnd, turnStart,
   type Lanes, type State,
 } from './lanes'
 
@@ -175,7 +175,7 @@ async function publishOnce($: EngineInterface) {
     ...(usage ? { startedAt: usage.startedAt, context: usage.context, ...(usage.cost ? { cost: usage.cost.usd } : {}) } : {}),
     ...(version ? { version } : {}), ...(model ? { model } : {}), ...(address ? { address } : {}),
   }, now)
-  const reason = state === 'blocked' ? Object.values(rec.blocked)[0]?.reason : undefined
+  const reason = state === 'blocked' ? Object.values(rec.blocked)[0]?.reason : state === 'person' ? L.waits?.reason : undefined
   published = { state, since, seq, ...(reason === undefined ? {} : { toast: reason }) }
   await $.state.set(LANES, L)
   await $.state.set(PUBLISHED, published)
@@ -278,6 +278,21 @@ export const RING_TOOL = {
   isDeferred: false,
 }
 
+export const WAIT_TOOL = {
+  name: 'wait',
+  description:
+    'Tell the person you cannot go on without them. Call it whenever you are about to end your turn needing them to act ' +
+    'or decide: approve a trust, run a UAT, sign in, answer a question, review before you merge. Pulse then shows ' +
+    '"waits on you" with your reason, rings once, and stops keeping your cache warm, until their next prompt. ' +
+    'Not for finishing normally, and not for work you are waiting on yourself. For something urgent, use ring.',
+  inputSchema: {
+    type: 'object',
+    properties: { reason: { type: 'string', description: 'What they need to do, in a few words: "trust ~/ws/infra/.shuhi.sh".' } },
+    required: ['reason'],
+  },
+  isDeferred: false,
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -285,6 +300,7 @@ export const register: Register = on => {
     generation = ((await $.state.get(GENERATION)).value ?? 0) + 1
     await $.state.set(GENERATION, generation)
     await $.tool.register(RING_TOOL)
+    await $.tool.register(WAIT_TOOL)
     heartbeat?.cancel()
     heartbeat = $.clock.every(HEARTBEAT, () => void publish($))
     void publish($)
@@ -324,6 +340,11 @@ export const register: Register = on => {
     await change($, now => ring(L, String((e as { reason?: unknown }).reason ?? 'urgent'), now))
     return { result: 'rung: this session shows blocked until the person\'s next prompt' }
   }).catch(() => ({ result: 'ring failed: the person was not alerted' }))
+
+  on('tool.call', { tool: /^mcp__pulse__wait$/ }, async ($, e) => {
+    await change($, now => waitOn(L, String((e as { reason?: unknown }).reason ?? 'needs you'), now))
+    return { result: 'noted: once this turn ends, pulse shows this session waiting on the person until their next prompt' }
+  }).catch(() => ({ result: 'wait failed: pulse does not show this session waiting' }))
 
   on('tool.call', async ($, e, next) => {
     const id = e.tool_use_id ?? `call:${await $.clock.now()}:${counter++}`

@@ -194,6 +194,7 @@ export function keepaliveSent(l: Lanes, now: number) {
 export function derive(l: Lanes, now: number): State {
   if (Object.values(l.blocked).some(c => c.visibleAt <= now)) return 'blocked'
   if (l.main || l.compacting || Object.keys(l.fg).length || Object.keys(l.agents).length) return 'working'
+  if (l.waits) return 'person' // over its own background work: that is not what it waits on
   if (l.failed) return 'failed'
   if (l.uncertain) return 'unsure'
   if (l.background.length || Object.keys(l.subagents ?? {}).length) return 'background'
@@ -256,7 +257,14 @@ export function ring(l: Lanes, reason: string, now: number) {
   l.blocked.ring = { reason, agent: PERSON, turn: '', visibleAt: now }
 }
 
+// The agent says it cannot go on without the person: a trust, a UAT, an answer. Not an alarm (ring):
+// it shows once the turn ends, and no keepalive is spent on it.
+export function waitOn(l: Lanes, reason: string, now: number) {
+  l.waits = { reason, at: now }
+}
+
 export function personPrompted(l: Lanes) {
+  delete l.waits
   delete l.blocked.ring
   delete l.peer
   delete l.belled
@@ -267,7 +275,7 @@ export function personPrompted(l: Lanes) {
 // `belled`: the normal bell already rang since the person's last prompt; it does not ring again.
 export function bell(prev: State | undefined, next: State, belled = false): 'normal' | 'critical' | undefined {
   if (prev === undefined || prev === next) return undefined
-  if (next === 'blocked' || next === 'failed') return 'critical'
+  if (next === 'blocked' || next === 'failed' || next === 'person') return 'critical'
   if (next === 'awaiting' && !belled) return 'normal'
   return undefined
 }
@@ -289,6 +297,6 @@ export function record(l: Lanes, m: Meta, now: number) {
     ...m, title: l.title, state: derive(l, now), lastRequest: l.lastRequest,
     main: l.main, compacting: l.compacting ?? 0, peer: l.peer ?? '', failed: l.failed ?? '',
     subagents: l.subagents ?? {}, keepalives: l.keepalive?.count ?? 0, tasks: l.tasks ?? { created: 0, completed: 0 }, fg: l.fg, agents: l.agents, background: l.background,
-    backgroundUncertain: l.uncertain, crons: l.crons, blocked: visible, rang: l.rang ?? { at: 0, critical: false },
+    backgroundUncertain: l.uncertain, crons: l.crons, blocked: visible, rang: l.rang ?? { at: 0, critical: false }, waits: l.waits?.reason ?? '',
   }
 }

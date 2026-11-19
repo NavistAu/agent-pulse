@@ -34,6 +34,7 @@ func TestClassify(t *testing.T) {
 		r    Row
 	}{
 		{"asks", row("blocked", func(r *record.Record) { r.Blocked = map[string]record.Cause{"x": {Reason: "permission: Bash"}} })},
+		{"you", row("person", func(r *record.Record) { r.Waits = "trust .shuhi.sh"; r.Background = []record.Bg{{Type: "shell"}} })},
 		{"fail", row("failed", nil)},
 		{"done", row("awaiting", nil)},
 		{"idle", row("awaiting", func(r *record.Record) { r.LastRequest = ago(6 * time.Minute) })},

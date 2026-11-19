@@ -28,6 +28,7 @@ func TestBadgeLanes(t *testing.T) {
 		{"unsure alone", record.Record{State: "unsure", BackgroundUncertain: true}, "· ?"},
 		{"blocked with shell", record.Record{State: "blocked", Fg: map[string]record.Fg{"a": {}}}, "! ◐"},
 		{"rung, nothing else", record.Record{State: "blocked"}, "!"},
+		{"waits on the person, a shell still open", record.Record{State: "person", Background: []record.Bg{{}}}, "◉ ·1"},
 		{"awaiting", record.Record{State: "awaiting", LastRequest: ms(t0.Add(-4*time.Minute - 30*time.Second))}, "◆ 4m"},
 		{"awaiting before any request", record.Record{State: "awaiting", Since: ms(t0.Add(-90 * time.Second))}, "◆ 1m"},
 	}
@@ -61,9 +62,9 @@ func TestSleepingCountsDownToSoonestCron(t *testing.T) {
 func TestRollup(t *testing.T) {
 	recs := []record.Record{
 		{State: "awaiting"}, {State: "working", Main: true}, {State: "blocked"},
-		{State: "awaiting"}, {State: "background", Background: []record.Bg{{}}},
+		{State: "awaiting"}, {State: "background", Background: []record.Bg{{}}}, {State: "person"},
 	}
-	if got := Rollup(recs, t0); got != "!1 ◆2 ⠋ ∙" {
+	if got := Rollup(recs, t0); got != "!1 ◉1 ◆2 ⠋ ∙" {
 		t.Fatalf("got %q", got)
 	}
 	if got := Rollup(recs[1:2], t0); got != "⠋" {

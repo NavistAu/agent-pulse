@@ -69,8 +69,11 @@ func Badge(r record.Record, now time.Time) string {
 		return "☾"
 	}
 	var parts []string
-	if r.State == "blocked" {
+	switch r.State {
+	case "blocked":
 		parts = append(parts, "!")
+	case "person":
+		parts = append(parts, "◉")
 	}
 	if r.Main {
 		parts = append(parts, frame(mainFrames, now, time.Second))
@@ -90,7 +93,7 @@ func Badge(r record.Record, now time.Time) string {
 	} else if r.State == "unsure" {
 		parts = append(parts, "?")
 	}
-	if !r.Main && r.State != "blocked" && len(parts) > 0 {
+	if !r.Main && r.State != "blocked" && r.State != "person" && len(parts) > 0 {
 		parts = append([]string{"·"}, parts...)
 	}
 	return strings.Join(parts, " ")
@@ -113,7 +116,7 @@ func Rollup(recs []record.Record, now time.Time) string {
 		state, glyph string
 		always       bool
 	}{
-		{"blocked", "!", true}, {"awaiting", "◆", true}, {"unsure", "?", false},
+		{"blocked", "!", true}, {"person", "◉", true}, {"awaiting", "◆", true}, {"unsure", "?", false},
 		{"working", frame(mainFrames, now, time.Second), false}, {"background", "∙", false}, {"sleeping", "☾", false},
 	} {
 		switch {

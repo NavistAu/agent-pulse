@@ -33,10 +33,11 @@ export type Lanes = {
   keepalive?: { count: number; at: number } // keepalive turns pulse sent while the session waited on its own work, and the last
   compacting?: number // when the main conversation's compaction began, epoch ms; absent when none runs
   rang?: { at: number; critical: boolean } // the last bell this session rang, so the sidebar can say which agent it was
+  waits?: { reason: string; at: number } // the agent declared it waits on the person (pulse_wait); cleared by their next prompt
 
 }
 
-export type State = 'blocked' | 'working' | 'unsure' | 'background' | 'sleeping' | 'waiting' | 'awaiting' | 'failed'
+export type State = 'blocked' | 'person' | 'working' | 'unsure' | 'background' | 'sleeping' | 'waiting' | 'awaiting' | 'failed'
 
 declare module 'claude-code' {
   interface PluginState {

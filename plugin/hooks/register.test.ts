@@ -437,3 +437,20 @@ test('a newer load of the mod stops the older one publishing', async ($, on) => 
   await s.clock.settle()
   expect(s.puts().length).toBe(before)
 })
+
+test('an agent that declares a wait shows waiting on the person after its turn, over its own background work, until they prompt', async ($, on) => {
+  const s = stubEngine(on)
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await $.prompt.submit({ text: 'deploy it', wait: false, origin: { kind: 'composer' } })
+  await $.turn.start(turn('t1'))
+  await $.tool.call({ tool: 'mcp__pulse__wait', reason: 'trust ~/ws/infra/.shuhi.sh' } as never)
+  expect((await s.look()).state).toBe('working') // the turn still runs
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: [{ id: 'b1', type: 'shell', status: 'running', description: 'tail' }], session_crons: [] })
+  await $.turn.complete(done('t1'))
+  expect(await s.look()).toMatchObject({ state: 'person', waits: 'trust ~/ws/infra/.shuhi.sh' })
+  expect(s.files['/dev/ttys009']).toBe('\x07')
+  expect(s.last().rang).toEqual({ at: expect.any(Number), critical: true })
+  expect(toasts(s.files).at(-1)).toContain('trust ~/ws/infra/.shuhi.sh')
+  await $.prompt.submit({ text: 'done', wait: false, origin: { kind: 'composer' } })
+  expect(await s.look()).toMatchObject({ state: 'background', waits: '' })
+})

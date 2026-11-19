@@ -183,7 +183,7 @@ type Status struct {
 // or its pane collapsed) recedes like an idle one and needs nothing, unless it asks or failed.
 func Classify(r Row, seen map[string]Seen, now time.Time) Status {
 	st := classify(r, seen, now)
-	if !r.Pane.Parked && !r.Pane.Collapsed || st.Word == "asks" || st.Word == "fail" || st.Word == "ended" {
+	if !r.Pane.Parked && !r.Pane.Collapsed || st.Word == "asks" || st.Word == "you" || st.Word == "fail" || st.Word == "ended" {
 		return st
 	}
 	word, glyph, why := "park", "z", "parked"
@@ -211,6 +211,8 @@ func classify(r Row, seen map[string]Seen, now time.Time) Status {
 			reason = rec.Blocked[k[0]].Reason
 		}
 		return Status{Word: "asks", Glyph: "!", Style: red.Bold(true), Needs: true, Detail: "asks: " + reason}
+	case "person":
+		return Status{Word: "you", Glyph: "◉", Style: red.Bold(true), Needs: true, Detail: "waits on you: " + rec.Waits}
 	case "failed":
 		return Status{Word: "fail", Glyph: "✗", Style: red.Bold(true), Needs: true, Detail: "failed: " + rec.Failed}
 	case "unsure":
@@ -633,7 +635,7 @@ func Headline(rows []Row, seen map[string]Seen, now time.Time) string {
 	for _, r := range rows {
 		st := Classify(r, seen, now)
 		switch {
-		case st.Word == "asks" || st.Word == "fail" || st.Word == "lost" || st.Word == "miss":
+		case st.Word == "asks" || st.Word == "you" || st.Word == "hung?" || st.Word == "fail" || st.Word == "lost" || st.Word == "miss":
 			urgent++
 		case st.Word == "done":
 			done++

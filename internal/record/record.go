@@ -110,6 +110,7 @@ type Record struct {
 	Crons               []Cron           `json:"crons"`
 	Blocked             map[string]Cause `json:"blocked"`
 	Rang                Rang             `json:"rang"`
+	Waits               string           `json:"waits"` // what the agent declared it waits on the person for (pulse_wait)
 }
 
 // Decode turns the SDK's value of pulse.sessions (nil when there are none) into the records

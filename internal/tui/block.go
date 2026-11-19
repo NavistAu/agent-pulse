@@ -337,7 +337,9 @@ func message(r Row, st Status, now time.Time, w int) (string, bool) {
 		}
 	case "waits", "miss":
 		return say(strings.Replace(st.Detail, "; the cache", " · cache", 1)), false
-	case "fail", "lost", "peer", "loop", "check":
+	case "you":
+		return say("needs you: " + rec.Waits), false
+	case "fail", "lost", "peer", "loop", "check", "hung?", "quiet":
 		return say(st.Detail), false
 	}
 	return faint.Render(rec.Title), true

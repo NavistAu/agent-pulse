@@ -135,6 +135,30 @@ export function syncSubagents(l: Lanes, listed: readonly { id: string; status: s
   }
 }
 
+// A background shell moves when its output file is written (`written`, by task id).
+export function syncShells(l: Lanes, written: Readonly<Record<string, number>>) {
+  for (const b of l.background) if (written[b.id]) b.movedAt = Math.max(b.movedAt ?? 0, written[b.id]!)
+}
+
+// Work with no sign of motion for HUNG_AFTER is likely hung: measured, a healthy subagent or shell
+// goes over 11 minutes without a write about once in a thousand gaps (design doc §1).
+export const HUNG_AFTER = 60 * 60_000
+
+// The background shells and subagents with no write for HUNG_AFTER, newest-silent first: what the
+// person should hear about before an agent says nothing is running. No reading yet is no evidence.
+export function hungWork(l: Lanes, now: number): string[] {
+  const out: [number, string][] = []
+  for (const b of l.background) {
+    if (b.type === 'monitor' || !b.movedAt || now - b.movedAt < HUNG_AFTER) continue
+    out.push([b.movedAt, `${b.type} ${b.id} (${(b.command || b.description).slice(0, 80)})`])
+  }
+  for (const [id, s] of Object.entries(l.subagents ?? {})) {
+    if (!s.movedAt || now - s.movedAt < HUNG_AFTER) continue
+    out.push([s.movedAt, `subagent ${id} (${s.type})`])
+  }
+  return out.sort((a, b) => b[0] - a[0]).map(([at, what]) => `${what}: no output for ${Math.round((now - at) / 60_000)} min`)
+}
+
 export function failure(l: Lanes, error: string) {
   l.failed = error || 'error'
 }
@@ -157,6 +181,9 @@ export function keepaliveDue(l: Lanes, state: State, ttl: number, now: number): 
   if (!l.lastRequest || (l.keepalive?.count ?? 0) >= Math.max(1, Math.floor(KEEP_FOR / ttl))) return false
   const left = l.lastRequest + ttl - now
   if (left <= 0 || left > Math.min(KEEP_BEFORE, ttl / 5)) return false
+  // a warm cache does not make a hung shell finish: wait only on work that still moves
+  const pieces = l.background.filter(b => b.type !== 'monitor').length + Object.keys(l.subagents ?? {}).length
+  if (state === 'background' && pieces && pieces === hungWork(l, now).length && !l.background.some(b => b.type === 'monitor')) return false
   return !l.keepalive || l.keepalive.at < l.lastRequest
 }
 
@@ -179,10 +206,13 @@ type TaskIn = Omit<BgTask, 'firstSeen'>
 
 // The engine's own lists at a Stop replace ours wholesale, so they cannot drift.
 export function stop(l: Lanes, tasks: readonly TaskIn[], crons: readonly Cron[], now: number) {
-  const seen = new Map(l.background.map(b => [b.id, b.firstSeen]))
+  const seen = new Map(l.background.map(b => [b.id, b]))
   const gone = new Set(l.background.map(b => b.id))
   for (const t of tasks) gone.delete(t.id)
-  l.background = tasks.map(t => ({ ...t, firstSeen: seen.get(t.id) ?? now }))
+  l.background = tasks.map(t => {
+    const was = seen.get(t.id)
+    return { ...t, firstSeen: was?.firstSeen ?? now, ...(was?.movedAt ? { movedAt: was.movedAt } : {}) }
+  })
   l.crons = crons.map(c => ({ id: c.id, schedule: c.schedule, recurring: c.recurring, prompt: c.prompt }))
   l.uncertain = false
   l.stopped = true

@@ -4,7 +4,7 @@ import type { EngineInterface, ProcessRunInit, Register, Timer } from 'claude-co
 
 import {
   bell, callEnd, callStart, DEBOUNCE, derive, elicitation, elicitationDone, empty, failure, keepaliveDue, keepaliveSent, MAIN, permissionAsked,
-  permissionDenied, personPrompted, syncSubagents, record, ring, step, stop, subagentStart, subagentStop, task, turnEnd, turnStart,
+  permissionDenied, personPrompted, syncSubagents, syncShells, hungWork, record, ring, step, stop, subagentStart, subagentStop, task, turnEnd, turnStart,
   type Lanes, type State,
 } from './lanes'
 
@@ -151,6 +151,7 @@ async function publishOnce($: EngineInterface) {
   const now = await $.clock.now()
   const listed = await $.agent.list().catch(() => undefined) // none read: keep what the events said
   if (listed) syncSubagents(L, listed, now, listed.length ? await subagentWrites($) : {})
+  if (L.background.length) syncShells(L, await shellWrites($))
   const state = derive(L, now)
   const prev = published?.state
   const toasted = published?.toast
@@ -200,6 +201,19 @@ async function subagentWrites($: EngineInterface): Promise<Record<string, number
   for (const e of await $.fs.list(`${t.replace(/\.jsonl$/, '')}/subagents`).catch(() => [])) {
     const m = /^agent-(.+)\.jsonl$/.exec(e.name)
     if (m && e.kind === 'file') out[m[1]!] = Math.floor(e.mtimeMs) // the sidebar reads whole milliseconds
+  }
+  return out
+}
+
+// When each background task's output file was last written, by task id: `<session>/tasks/<id>.output`,
+// beside the scratchpad. shortcut: the engine's folder convention, not an API, like subagentWrites.
+async function shellWrites($: EngineInterface): Promise<Record<string, number>> {
+  const pad = await $.session.info().then(i => i.scratchpadDir, () => undefined)
+  if (!pad) return {}
+  const out: Record<string, number> = {}
+  for (const e of await $.fs.list(`${pad.replace(/\/[^/]+\/?$/, '')}/tasks`).catch(() => [])) {
+    const m = /^(.+)\.output$/.exec(e.name)
+    if (m && e.kind === 'file') out[m[1]!] = Math.floor(e.mtimeMs)
   }
   return out
 }
@@ -385,10 +399,14 @@ export const register: Register = on => {
 
   on('prompt.submit', async ($, e, next) => {
     if (e.origin.kind === 'composer' || e.origin.kind === 'bridge') {
-      await change($, () => {
+      let hung: string[] = []
+      await change($, now => {
+        hung = hungWork(L, now)
         personPrompted(L)
         if (!L.title) L.title = e.text.trim().replace(/\s+/g, ' ').slice(0, 80)
       })
+      // An agent asked what is running tends to say nothing; this is what pulse sees still open.
+      if (hung.length) return next({ ...e, context: [...(e.context ?? []), `pulse: background work with no output for over an hour, likely hung or forgotten:\n- ${hung.join('\n- ')}`] })
     }
     return next(e)
   }).catch(($, e, next) => next(e))

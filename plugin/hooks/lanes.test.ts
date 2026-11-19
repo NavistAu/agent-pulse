@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { bell, keepaliveDue, keepaliveSent, callEnd, callStart, derive, failure, subagentStart, subagentStop, task as taskEvent, elicitation, elicitationDone, empty, MAIN, permissionAsked, permissionDenied, personPrompted, syncSubagents, record, ring, step, stop, turnEnd, turnStart } from './lanes'
+import { bell, keepaliveDue, keepaliveSent, callEnd, callStart, derive, failure, subagentStart, subagentStop, task as taskEvent, elicitation, elicitationDone, empty, MAIN, permissionAsked, permissionDenied, personPrompted, syncSubagents, syncShells, hungWork, HUNG_AFTER, record, ring, step, stop, turnEnd, turnStart } from './lanes'
 
 test('a main turn is working, and ends unsure without a Stop', () => {
   const l = empty()
@@ -336,4 +336,31 @@ test('the engine agent list settles subagents: ended or unlisted ones go, unhear
   expect(l.subagents!.running).toMatchObject({ status: 'running', movedAt: 99_000 })
   syncSubagents(l, [], 200_000)
   expect(derive(l, 200_000)).toBe('awaiting') // an interrupted subagent no longer spins forever
+})
+
+test('a shell silent for an hour is hung work, a moving one or a monitor is not, and a Stop keeps the reading', () => {
+  const l = empty()
+  stop(l, [
+    { id: 'poll', type: 'shell', status: 'running', description: 'wait for rc', command: 'until grep -q rc= out; do sleep 30; done' },
+    { id: 'build', type: 'shell', status: 'running', description: 'build', command: 'cargo build' },
+    { id: 'mon', type: 'monitor', status: 'running', description: 'watch ci' },
+    { id: 'fresh', type: 'shell', status: 'running', description: 'just started' },
+  ], [], 0)
+  syncShells(l, { poll: 1_000, build: HUNG_AFTER, mon: 0 })
+  stop(l, l.background.map(({ firstSeen: _, movedAt: __, ...t }) => t), [], 10) // a later Stop must not lose movedAt
+  const now = HUNG_AFTER + 2_000
+  expect(hungWork(l, now)).toEqual(['shell poll (until grep -q rc= out; do sleep 30; done): no output for 60 min'])
+  syncSubagents(l, [{ id: 'sub', status: 'running', type: 'Explore' }], now, { sub: 500 })
+  expect(hungWork(l, now)).toHaveLength(2)
+})
+
+test('no keepalive while every piece of background work is hung', () => {
+  const l = empty()
+  step(l, MAIN, 600_000)
+  stop(l, [{ id: 'poll', type: 'shell', status: 'running', description: 'p', command: 'until false; do sleep 9; done' }], [], 0)
+  syncShells(l, { poll: 1 })
+  const ttl = 3_600_000, at = 600_000 + ttl - 60_000 // the shell silent since 1 ms: past HUNG_AFTER
+  expect(keepaliveDue(l, 'background', ttl, at)).toBe(false)
+  syncShells(l, { poll: at - 1_000 }) // it wrote again: worth keeping warm
+  expect(keepaliveDue(l, 'background', ttl, at)).toBe(true)
 })

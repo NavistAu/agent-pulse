@@ -51,9 +51,25 @@ func TestClassify(t *testing.T) {
 			r.Subagents = map[string]record.Sub{"a": {Status: "running", StartedAt: ago(time.Hour)}}
 		})}, // no reading yet
 		{"quiet", row("background", func(r *record.Record) {
-			r.Subagents = map[string]record.Sub{"a": {Status: "running", MovedAt: ago(time.Hour)}}
+			r.Subagents = map[string]record.Sub{"a": {Status: "running", MovedAt: ago(20 * time.Minute)}}
 		})},
-		{"waits", row("background", func(r *record.Record) { r.Background = []record.Bg{{Type: "shell"}} })},
+		{"hung?", row("background", func(r *record.Record) {
+			r.Subagents = map[string]record.Sub{"a": {Status: "running", MovedAt: ago(2 * time.Hour)}}
+		})},
+		{"waits", row("background", func(r *record.Record) { r.Background = []record.Bg{{Type: "shell"}} })}, // no reading yet
+		{"waits", row("background", func(r *record.Record) { r.Background = []record.Bg{{Type: "shell", MovedAt: ago(time.Minute)}} })},
+		{"quiet", row("background", func(r *record.Record) { r.Background = []record.Bg{{Type: "shell", MovedAt: ago(20 * time.Minute)}} })},
+		// groom's 31-hour `until grep` loops
+		{"hung?", row("background", func(r *record.Record) {
+			r.Background = []record.Bg{{Type: "shell", Command: "until grep -q rc= out; do sleep 30; done", MovedAt: ago(31 * time.Hour)}}
+		})},
+		// one moving piece keeps the spinner; a monitor's silence is normal
+		{"waits", row("background", func(r *record.Record) {
+			r.Background = []record.Bg{{Type: "shell", MovedAt: ago(31 * time.Hour)}, {Type: "shell", MovedAt: ago(time.Minute)}}
+		})},
+		{"waits", row("background", func(r *record.Record) {
+			r.Background = []record.Bg{{Type: "shell", MovedAt: ago(31 * time.Hour)}, {Type: "monitor"}}
+		})},
 		{"peer", row("waiting", nil)},
 		{"miss", row("background", func(r *record.Record) { r.Subagents = map[string]record.Sub{"a": {}}; r.LastRequest = ago(time.Hour) })},
 		{"miss", row("background", func(r *record.Record) { r.Background = []record.Bg{{Type: "shell"}}; r.LastRequest = ago(time.Hour) })},

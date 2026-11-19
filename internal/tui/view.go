@@ -240,21 +240,29 @@ func classify(r Row, seen map[string]Seen, now time.Time) Status {
 				n[bgKind(b)]++
 			}
 		}
+		what := "its subagents"
 		if len(n) > 0 {
-			var what []string
+			var parts []string
 			for _, k := range []string{"job", "poll", "monitor", "shell"} {
 				if n[k] > 0 {
-					what = append(what, fmt.Sprintf("%d %s%s", n[k], k, plural(n[k])))
+					parts = append(parts, fmt.Sprintf("%d %s%s", n[k], k, plural(n[k])))
 				}
 			}
-			w := waits("waits on "+strings.Join(what, ", "), since)
+			what = strings.Join(parts, ", ")
+		}
+		// the spinner means motion, not existence: work silent past quietAfter stands still
+		switch silent := age(progress(rec, now), now); {
+		case silent > hungAfter:
+			return cold(Status{Word: "hung?", Glyph: "✗", Style: red.Bold(true), Needs: true,
+				Detail: what + ": no output for " + dur(silent)}, rec, left, hasCache)
+		case silent > quietAfter:
+			return cold(Status{Word: "quiet", Glyph: "◌", Style: amber.Bold(true),
+				Detail: what + ": no output for " + dur(silent)}, rec, left, hasCache)
+		}
+		if len(n) > 0 {
+			w := waits("waits on "+what, since)
 			w.Spin = shellFrames
 			return cold(w, rec, left, hasCache)
-		}
-		if at := subProgress(rec, now); now.Sub(time.UnixMilli(at)) > subQuiet {
-			// its subagents exist but none has asked the model anything lately: held, hung or forgotten
-			return cold(Status{Word: "quiet", Glyph: "◌", Style: amber.Bold(true), Needs: true,
-				Detail: "its subagents have been quiet for " + dur(age(at, now))}, rec, left, hasCache)
 		}
 		return cold(Status{Word: "subs", Glyph: "◌", Style: text, Spin: agentFrames, Detail: "main idle while its subagents run"}, rec, left, hasCache)
 	case "working":
@@ -302,18 +310,35 @@ func bgKind(b record.Bg) string {
 	return "job"
 }
 
-// subQuiet is how long a subagent may go without a model request before it counts as quiet.
-const subQuiet = 5 * time.Minute
+// Background work silent this long stands still (quiet), and this long is likely hung. Measured on
+// past subagent transcripts: a healthy one goes over 11 minutes without a write about once in a
+// thousand gaps (design doc §1). The mod's HUNG_AFTER matches hungAfter.
+const (
+	quietAfter = 10 * time.Minute
+	hungAfter  = time.Hour
+)
 
-// subProgress is when any of a session's subagents last moved. One pulse has no reading for yet
-// counts as moving now: no reading is no evidence.
-func subProgress(rec record.Record, now time.Time) int64 {
+// progress is when any of a session's background shells or subagents last wrote. A monitor (quiet is
+// its normal) or a piece pulse has no reading for yet counts as moving now: no reading is no evidence.
+func progress(rec record.Record, now time.Time) int64 {
 	var at int64
+	for _, b := range rec.Background {
+		switch {
+		case b.Type == "subagent":
+		case b.Type == "monitor" || b.MovedAt == 0:
+			return now.UnixMilli()
+		default:
+			at = max(at, b.MovedAt)
+		}
+	}
 	for _, s := range rec.Subagents {
 		if s.MovedAt == 0 {
 			return now.UnixMilli()
 		}
 		at = max(at, s.MovedAt)
+	}
+	if at == 0 {
+		return now.UnixMilli()
 	}
 	return at
 }

@@ -29,6 +29,7 @@ type Bg struct {
 	Command     string `json:"command"`
 	AgentType   string `json:"agent_type"`
 	FirstSeen   int64  `json:"firstSeen"`
+	MovedAt     int64  `json:"movedAt"` // a shell's output file last written; 0 before a reading
 }
 
 type Cron struct {

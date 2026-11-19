@@ -5,6 +5,7 @@ export type BgTask = {
   id: string; type: string; status: string; description: string
   command?: string; agent_type?: string; name?: string; server?: string; tool?: string
   firstSeen: number
+  movedAt?: number // a shell's: when its output file was last written
 }
 export type Cron = { id: string; schedule: string; recurring: boolean; prompt: string }
 export type Sub = { type: string; model: string; startedAt: number; status?: string; movedAt?: number } // status: the engine's agent list's; movedAt: when its transcript was last written

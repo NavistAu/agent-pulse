@@ -7,6 +7,7 @@ import {
   permissionDenied, personPrompted, syncSubagents, syncShells, hungWork, record, ring, waitOn, step, stop, subagentStart, subagentStop, task, turnEnd, turnStart,
   type Lanes, type State,
 } from './lanes'
+import { wouldAsk } from './judge'
 
 const LANES = { plugin: 'pulse', key: 'lanes' } as const
 const PUBLISHED = { plugin: 'pulse', key: 'published' } as const
@@ -122,6 +123,16 @@ async function logPolicy($: EngineInterface, entry: Record<string, unknown>) {
   const path = `${home}/.local/state/pulse/policy/${await $.session.id()}.jsonl`
   const old = await $.fs.read(path).catch(() => '')
   await $.fs.write(path, old + JSON.stringify({ at: await $.clock.now(), ...entry }) + '\n')
+}
+
+// The Jev dry run's log: one line per would-be request, with the masked message, so the person can
+// count calls and cost and read exactly what would leave. Local only.
+async function logJudge($: EngineInterface, ask: { state: { message: string }; tokens: number }) {
+  const home = await $.env.get('HOME')
+  if (!home) return
+  const path = `${home}/.local/state/pulse/judge/${await $.session.id()}.jsonl`
+  const old = await $.fs.read(path).catch(() => '')
+  await $.fs.write(path, old + JSON.stringify({ at: await $.clock.now(), cwd: await $.session.cwd(), tokens: ask.tokens, message: ask.state.message }) + '\n')
 }
 
 async function writeTmuxConf($: EngineInterface) {
@@ -336,6 +347,9 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     await change($, () => turnEnd(L, agentOf(e), e.turnId))
+    // dry: what a Jev check would send, logged here only (a declared wait needs no judging)
+    const ask = !e.agentId && e.reason === 'answer' && !L.waits ? wouldAsk(e.answer) : undefined
+    if (ask) void logJudge($, ask).catch(() => {})
     return next(e)
   }).catch(($, e, next) => next(e))
 

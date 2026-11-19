@@ -37,3 +37,12 @@ sets `status-interval 1` (spinners) and binds `prefix C-p` to the popup.
   (`claude --resume` in a pane rebuilt where it was), `R` its whole window, `^R` its tmux session,
   `A` everything; `x`, `X`, `^X` forget the same. Nothing restores by itself. After a reboot,
   `pulse restore` in a fresh tmux opens straight on the remembered agents.
+- Awake: `pulse awake on` keeps a closed-lid laptop working on battery while agents run
+  (`pmset -b disablesleep 1`); a detached watcher turns it off and sleeps the machine at 20%
+  battery, or once no session has worked for 30 minutes. `pulse awake off`, `pulse awake status`.
+  The sidebar headline shows `awake` while it is on. Off by default. It needs root for `pmset`,
+  through a rule added once with `sudo visudo -f /etc/sudoers.d/pulse-awake`:
+
+  ```
+  <your-user> ALL=(root) NOPASSWD: /usr/bin/pmset -b disablesleep 0, /usr/bin/pmset -b disablesleep 1
+  ```

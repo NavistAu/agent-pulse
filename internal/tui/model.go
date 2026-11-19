@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"pulse/internal/awake"
 	"pulse/internal/memory"
 	"pulse/internal/record"
 	"pulse/internal/source"
@@ -53,10 +54,10 @@ type model struct {
 	note   string
 	noteAt time.Time
 
-	memPath    string          // where memory lives; "" keeps none (tests)
-	mem        memory.Memory   // as last read and noted
-	remembered []memory.Agent  // agents in memory with no live session
-	restore    bool            // pulse restore: open on the remembered section
+	memPath    string         // where memory lives; "" keeps none (tests)
+	mem        memory.Memory  // as last read and noted
+	remembered []memory.Agent // agents in memory with no live session
+	restore    bool           // pulse restore: open on the remembered section
 }
 
 const (
@@ -421,6 +422,9 @@ func (m *model) Render() string {
 	w, h := max(m.w, 30), max(m.h, 16)
 	rows := m.rows()
 	clock := dim.Render(m.now.Format("15:04"))
+	if awake.On() { // battery sleep is off: never let it be forgotten
+		clock = amber.Bold(true).Render("awake") + " " + clock
+	}
 	if m.status != "comb live" {
 		clock = amber.Render(m.status) + " " + clock
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
@@ -8,14 +9,17 @@ import (
 	"strings"
 	"time"
 
+	"pulse/internal/awake"
 	"pulse/internal/badge"
 	"pulse/internal/record"
 	"pulse/internal/source"
 	"pulse/internal/tmux"
 	"pulse/internal/tui"
+
+	bc "github.com/NavistAu/beachcomber/sdks/go"
 )
 
-const usage = "usage: pulse tui [--popup | --sidebar WIDTH] | pulse restore | pulse sidebar [--all] [--width N] | pulse colours | pulse park <pane id> | pulse tab <tmux socket> <pane id>..."
+const usage = "usage: pulse tui [--popup | --sidebar WIDTH] | pulse restore | pulse awake on|off|status | pulse sidebar [--all] [--width N] | pulse colours | pulse park <pane id> | pulse tab <tmux socket> <pane id>..."
 
 func main() {
 	if len(os.Args) < 2 {
@@ -38,6 +42,30 @@ func main() {
 		if err := tui.Run(false, 0, true); err != nil {
 			fmt.Fprintln(os.Stderr, "pulse:", err)
 			os.Exit(1)
+		}
+	case "awake": // pulse awake on|off|status: keep a closed lid working on battery while agents run
+		sub := ""
+		if len(os.Args) > 2 {
+			sub = os.Args[2]
+		}
+		switch sub {
+		case "on":
+			exe, err := os.Executable()
+			fail(err)
+			fail(awake.Enable(exe))
+			fmt.Println(awake.Status())
+		case "off":
+			fail(awake.Disable())
+			fmt.Println(awake.Status())
+		case "status", "":
+			fmt.Println(awake.Status())
+		case "watch": // started by on, detached
+			c, err := source.Client()
+			fail(err)
+			defer c.Close()
+			awake.Watch(func() bool { return anyBusy(c) })
+		default:
+			fail(fmt.Errorf("awake on|off|status"))
 		}
 	case "park": // pulse park <pane id>: the M-i key
 		if len(os.Args) < 3 {
@@ -99,4 +127,26 @@ func tab(args []string) string {
 		}
 	}
 	return badge.Rollup(here, time.Now())
+}
+
+// anyBusy is whether any session, on any server, is working or waits on its own background work.
+// An unreadable comb counts as busy: no reading is no reason to sleep.
+func anyBusy(c *bc.Client) bool {
+	v, err := source.Get(c)
+	if err != nil {
+		return true
+	}
+	b, _ := json.Marshal(v)
+	var all map[string]struct {
+		State string `json:"state"`
+	}
+	if json.Unmarshal(b, &all) != nil {
+		return true
+	}
+	for _, r := range all {
+		if r.State == "working" || r.State == "background" {
+			return true
+		}
+	}
+	return false
 }

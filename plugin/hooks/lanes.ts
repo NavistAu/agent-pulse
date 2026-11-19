@@ -131,7 +131,7 @@ export function syncSubagents(l: Lanes, listed: readonly { id: string; status: s
   for (const [id, a] of live) {
     const s = (subs[id] ??= { type: a.type, model: '', startedAt: written[id] ?? now })
     s.status = a.status
-    if (written[id]) s.movedAt = Math.max(s.movedAt ?? 0, written[id])
+    if (written[id]) s.movedAt = Math.floor(Math.max(s.movedAt ?? 0, written[id])) // floor: lanes saved before 0.4.7 hold a fraction
   }
 }
 

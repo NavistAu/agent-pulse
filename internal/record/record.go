@@ -121,12 +121,16 @@ func Decode(v any, socket string) ([]Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	var all map[string]Record
+	var all map[string]json.RawMessage
 	if err := json.Unmarshal(b, &all); err != nil {
 		return nil, err
 	}
 	var out []Record
-	for _, r := range all {
+	for _, raw := range all {
+		var r Record
+		if json.Unmarshal(raw, &r) != nil {
+			continue // one session publishing a field this binary cannot read must not hide the rest
+		}
 		if r.Tmux != nil && r.Tmux.Socket == socket {
 			out = append(out, r)
 		}

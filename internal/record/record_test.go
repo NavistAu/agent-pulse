@@ -63,3 +63,15 @@ func TestSocketFromTmuxEnv(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestDecodeSkipsOnlyTheRecordItCannotRead(t *testing.T) {
+	v := value(t, `{
+ "good": {"session":"good","state":"awaiting","tmux":{"socket":"/tmp/tmux-501/default","pane":"%1"}},
+ "bad":  {"session":"bad","state":"background","subagents":{"x":{"type":"Explore","startedAt":1,"movedAt":1.5}},
+          "tmux":{"socket":"/tmp/tmux-501/default","pane":"%2"}}
+}`)
+	recs, err := Decode(v, "/tmp/tmux-501/default")
+	if err != nil || len(recs) != 1 || recs[0].Session != "good" {
+		t.Fatalf("got %+v %v", recs, err)
+	}
+}

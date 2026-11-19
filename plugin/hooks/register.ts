@@ -199,7 +199,7 @@ async function subagentWrites($: EngineInterface): Promise<Record<string, number
   const out: Record<string, number> = {}
   for (const e of await $.fs.list(`${t.replace(/\.jsonl$/, '')}/subagents`).catch(() => [])) {
     const m = /^agent-(.+)\.jsonl$/.exec(e.name)
-    if (m && e.kind === 'file') out[m[1]!] = e.mtimeMs
+    if (m && e.kind === 'file') out[m[1]!] = Math.floor(e.mtimeMs) // the sidebar reads whole milliseconds
   }
   return out
 }

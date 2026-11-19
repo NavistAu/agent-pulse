@@ -85,8 +85,9 @@ func Enable(self string) error {
 		_ = pmset("-b", "disablesleep", "0")
 		return err
 	}
+	pid := cmd.Process.Pid // Release sets it to -1
 	_ = cmd.Process.Release()
-	return os.WriteFile(StatePath(), []byte(strconv.Itoa(cmd.Process.Pid)), 0o644)
+	return os.WriteFile(StatePath(), []byte(strconv.Itoa(pid)), 0o644)
 }
 
 // Disable restores battery sleep and removes the state file; the watcher sees it gone and exits.

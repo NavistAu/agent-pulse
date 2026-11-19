@@ -5,12 +5,12 @@ import { tmuxConf } from './register'
 
 // The engine side, stood in for: a tmux pane, a clock, comb, the toast queue, and a tool that
 // answers when the test says (`hold`).
-function stubEngine(on: On, env: Record<string, string> = {}) {
+function stubEngine(on: On, env: Record<string, string> = {}, now = 1000) {
   const runs: string[][] = []
   const timeouts: [string, number | undefined][] = []
   const files: Record<string, string> = {}
   const writes: string[] = []
-  const clock = mock.clock(on, { now: 1000 })
+  const clock = mock.clock(on, { now })
   mock.env(on, { TMUX_PANE: '%3', TMUX: '/tmp/tmux-501/default,99,0', HOME: '/h', ...env })
   let held: Promise<void> | undefined
   const s = {
@@ -19,13 +19,16 @@ function stubEngine(on: On, env: Record<string, string> = {}) {
     elicit: {} as Record<string, unknown>,
     comb: undefined as (() => Promise<void>) | undefined, // runs before each comb call; may hold or throw
     paneOptions: '|', // the pane's "@pulse_idle|@precollapse_h"
+    mtimes: {} as Record<string, number>, // fs.list mtimeMs by path
+    context: undefined as readonly string[] | undefined, // what the last prompt carried to the model
   }
   on('session.id', () => ({ value: s.session }))
   on('session.cwd', () => ({ value: '/w' }))
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('turn.start', (_$, e) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
-  on('prompt.submit', (_$, e) => ({ text: e.text }))
+  on('prompt.submit', (_$, e) => { s.context = e.context; return { text: e.text } })
+  on('session.info', () => ({ value: { transcriptPath: '/t/s1.jsonl', scratchpadDir: '/tmp/c/p/s1/scratchpad' } }) as never)
   on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
   on('classic.Stop', () => ({}))
   on('classic.PermissionRequest', () => s.permission)
@@ -36,7 +39,7 @@ function stubEngine(on: On, env: Record<string, string> = {}) {
   on('session.compact', async () => { await held; return { messages: [{ role: 'user', text: 'summary', toolUses: [] }] } as never })
   on('fs.write', ($, e) => { files[e.path] = e.text; writes.push(e.path); return { value: undefined } })
   on('fs.read', ($, e) => e.path in files ? { value: files[e.path]! } : { deny: 'missing' })
-  on('fs.list', ($, e) => ({ value: Object.keys(files).filter(p => p.startsWith(e.path + '/')).map(p => ({ name: p.slice(e.path!.length + 1), kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })) }))
+  on('fs.list', ($, e) => ({ value: Object.keys(files).filter(p => p.startsWith(e.path + '/')).map(p => ({ name: p.slice(e.path!.length + 1), kind: 'file' as const, size: 1, mtimeMs: s.mtimes[p] ?? 0, isLink: false })) }))
   on('process.run', async ($, e) => {
     runs.push([...e.argv])
     timeouts.push([e.argv[0]!, e.init?.timeoutMs])
@@ -453,4 +456,20 @@ test('an agent that declares a wait shows waiting on the person after its turn, 
   expect(toasts(s.files).at(-1)).toContain('trust ~/ws/infra/.shuhi.sh')
   await $.prompt.submit({ text: 'done', wait: false, origin: { kind: 'composer' } })
   expect(await s.look()).toMatchObject({ state: 'background', waits: '' })
+})
+
+test('the person prompting a session with an hour-silent shell tells the agent what is hung', async ($, on) => {
+  const s = stubEngine(on, {}, 10 * 3_600_000)
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  s.files['/tmp/c/p/s1/tasks/b1.output'] = ''
+  s.mtimes['/tmp/c/p/s1/tasks/b1.output'] = 3_600_000 // written 9 hours before the clock
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: [{ id: 'b1', type: 'shell', status: 'running', description: 'wait', command: 'until grep -q rc= out; do sleep 30; done' }], session_crons: [] })
+  await s.look()
+  expect(s.last().background[0].movedAt).toBe(3_600_000)
+  await $.prompt.submit({ text: 'what is running?', wait: false, origin: { kind: 'composer' } })
+  expect(s.context?.at(-1)).toContain('shell b1 (until grep -q rc= out; do sleep 30; done): no output for 540 min')
+  s.mtimes['/tmp/c/p/s1/tasks/b1.output'] = 10 * 3_600_000 - 1_000 // it wrote: nothing to say
+  await s.clock.advance(6_000)
+  await $.prompt.submit({ text: 'and now?', wait: false, origin: { kind: 'composer' } })
+  expect(s.context).toBeUndefined()
 })

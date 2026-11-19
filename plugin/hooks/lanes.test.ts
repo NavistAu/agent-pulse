@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { bell, keepaliveDue, keepaliveSent, callEnd, callStart, derive, failure, subagentStart, subagentStop, task as taskEvent, elicitation, elicitationDone, empty, MAIN, permissionAsked, permissionDenied, personPrompted, syncSubagents, syncShells, hungWork, HUNG_AFTER, record, ring, step, stop, turnEnd, turnStart } from './lanes'
+import { bell, keepaliveDue, keepaliveSent, callEnd, callStart, derive, failure, subagentStart, subagentStop, task as taskEvent, elicitation, elicitationDone, empty, MAIN, permissionAsked, permissionDenied, personPrompted, syncSubagents, syncShells, hungWork, HUNG_AFTER, decide, COMPACT_ABOVE, record, ring, step, stop, turnEnd, turnStart } from './lanes'
 
 test('a main turn is working, and ends unsure without a Stop', () => {
   const l = empty()
@@ -363,4 +363,24 @@ test('no keepalive while every piece of background work is hung', () => {
   expect(keepaliveDue(l, 'background', ttl, at)).toBe(false)
   syncShells(l, { poll: at - 1_000 }) // it wrote again: worth keeping warm
   expect(keepaliveDue(l, 'background', ttl, at)).toBe(true)
+})
+
+test('the cache policy decides once per cache lifetime as it is about to expire: keep warm, compact or let go', () => {
+  const ttl = 3_600_000
+  const idle = (state: Parameters<typeof decide>[1], context: number, parked = false, setup?: (l: ReturnType<typeof empty>) => void) => {
+    const l = empty()
+    step(l, MAIN, 1_000)
+    setup?.(l)
+    const at = 1_000 + ttl - 60_000
+    return [decide(l, state, ttl, 1_000 + ttl - 30 * 60_000, context, parked), decide(l, state, ttl, at, context, parked), decide(l, state, ttl, at + 1, context, parked)]
+  }
+  expect(idle('awaiting', COMPACT_ABOVE)).toEqual([undefined, 'compact', undefined]) // too early, then once
+  expect(idle('person', 20_000)).toEqual([undefined, 'cold', undefined])
+  expect(idle('awaiting', COMPACT_ABOVE, true)).toEqual([undefined, 'cold', undefined])
+  const moving = (l: ReturnType<typeof empty>) => {
+    stop(l, [{ id: 'b', type: 'shell', status: 'running', description: 'build', command: 'cargo build' }], [], 0)
+    syncShells(l, { b: ttl })
+  }
+  expect(idle('background', COMPACT_ABOVE, false, moving)[1]).toBe('keepalive')
+  expect(idle('working', COMPACT_ABOVE)[1]).toBeUndefined()
 })

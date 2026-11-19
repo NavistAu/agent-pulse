@@ -187,6 +187,25 @@ export function keepaliveDue(l: Lanes, state: State, ttl: number, now: number): 
   return !l.keepalive || l.keepalive.at < l.lastRequest
 }
 
+// Above this the engine's idle compaction sometimes runs and a cold return is worth avoiding
+// (design doc §3); below it, going cold costs little.
+export const COMPACT_ABOVE = 150_000
+
+export type Decision = 'keepalive' | 'compact' | 'cold'
+
+// What the cache policy would do as an idle session's cache is about to expire: once per cache
+// lifetime, in the last KEEP_BEFORE. Log-only for now (design doc §3): keep warm what will be used
+// again soon, compact a big context nobody is coming back to soon, let the rest go cold.
+export function decide(l: Lanes, state: State, ttl: number, now: number, context: number, parked: boolean): Decision | undefined {
+  if (state === 'working' || state === 'blocked' || !l.lastRequest || l.policyAt === l.lastRequest) return undefined
+  const left = l.lastRequest + ttl - now
+  if (left <= 0 || left > Math.min(KEEP_BEFORE, ttl / 5)) return undefined
+  l.policyAt = l.lastRequest
+  if (parked) return 'cold'
+  if (keepaliveDue(l, state, ttl, now)) return 'keepalive'
+  return context >= COMPACT_ABOVE ? 'compact' : 'cold'
+}
+
 export function keepaliveSent(l: Lanes, now: number) {
   l.keepalive = { count: (l.keepalive?.count ?? 0) + 1, at: now }
 }

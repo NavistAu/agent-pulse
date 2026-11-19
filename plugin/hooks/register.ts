@@ -3,7 +3,7 @@
 import type { EngineInterface, ProcessRunInit, Register, Timer } from 'claude-code'
 
 import {
-  bell, callEnd, callStart, DEBOUNCE, derive, elicitation, elicitationDone, empty, failure, keepaliveDue, keepaliveSent, MAIN, permissionAsked,
+  bell, callEnd, callStart, DEBOUNCE, decide, derive, elicitation, elicitationDone, empty, failure, keepaliveDue, keepaliveSent, MAIN, permissionAsked,
   permissionDenied, personPrompted, syncSubagents, syncShells, hungWork, record, ring, waitOn, step, stop, subagentStart, subagentStop, task, turnEnd, turnStart,
   type Lanes, type State,
 } from './lanes'
@@ -114,6 +114,16 @@ export function tmuxConf(root: string) {
   ].join('\n')
 }
 
+// The cache policy's log, one file per session so sessions never race: what it would have done, and
+// what then happened (the person's next prompt, a compaction), to check it before it acts.
+async function logPolicy($: EngineInterface, entry: Record<string, unknown>) {
+  const home = await $.env.get('HOME')
+  if (!home) return
+  const path = `${home}/.local/state/pulse/policy/${await $.session.id()}.jsonl`
+  const old = await $.fs.read(path).catch(() => '')
+  await $.fs.write(path, old + JSON.stringify({ at: await $.clock.now(), ...entry }) + '\n')
+}
+
 async function writeTmuxConf($: EngineInterface) {
   const home = await $.env.get('HOME')
   if (!home) return
@@ -184,6 +194,11 @@ async function publishOnce($: EngineInterface) {
   if (!ok(put)) $.ui.log(`pulse: comb put failed: ${put?.stderr.trim() ?? 'did not run'}`, { to: 'debug' })
   if (rings) await ringBell($).catch(() => {})
   if (reason !== toasted) await setToast($, reason)
+  const decision = decide(L, state, rec.cacheTtl, now, usage?.context.tokens ?? 0, await parked($))
+  if (decision) {
+    await $.state.set(LANES, L)
+    void logPolicy($, { kind: 'decide', decision, state, context: usage?.context.tokens ?? 0, lastRequest: L.lastRequest }).catch(() => {})
+  }
   if (keepaliveDue(L, state, rec.cacheTtl, now) && await $.env.get('PULSE_KEEPALIVE') !== '0' && !await parked($)) {
     keepaliveSent(L, now)
     await $.state.set(LANES, L)
@@ -328,6 +343,7 @@ export const register: Register = on => {
   // subagent's compaction counts as that agent working. Show them too if they turn out to matter.
   on('session.compact', async ($, e, next) => {
     if (e.agentId || e.trigger === 'precompute') return next(e)
+    void logPolicy($, { kind: 'compact', trigger: e.trigger, lastRequest: L.lastRequest }).catch(() => {})
     await change($, now => { L.compacting = now })
     try {
       return await next(e)
@@ -421,6 +437,7 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     if (e.origin.kind === 'composer' || e.origin.kind === 'bridge') {
       let hung: string[] = []
+      if (L.policyAt) void logPolicy($, { kind: 'prompted', lastRequest: L.lastRequest }).catch(() => {}) // the outcome of its last decision
       await change($, now => {
         hung = hungWork(L, now)
         personPrompted(L)

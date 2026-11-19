@@ -34,6 +34,7 @@ export type Lanes = {
   compacting?: number // when the main conversation's compaction began, epoch ms; absent when none runs
   rang?: { at: number; critical: boolean } // the last bell this session rang, so the sidebar can say which agent it was
   waits?: { reason: string; at: number } // the agent declared it waits on the person (pulse_wait); cleared by their next prompt
+  policyAt?: number // the lastRequest the cache policy last decided for: once per cache lifetime
 
 }
 

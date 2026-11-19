@@ -15,7 +15,7 @@ import (
 	"pulse/internal/tui"
 )
 
-const usage = "usage: pulse tui [--popup | --sidebar WIDTH] | pulse sidebar [--all] [--width N] | pulse colours | pulse park <pane id> | pulse tab <tmux socket> <pane id>..."
+const usage = "usage: pulse tui [--popup | --sidebar WIDTH] | pulse restore | pulse sidebar [--all] [--width N] | pulse colours | pulse park <pane id> | pulse tab <tmux socket> <pane id>..."
 
 func main() {
 	if len(os.Args) < 2 {
@@ -30,7 +30,12 @@ func main() {
 		if i := slices.Index(os.Args, "--sidebar"); i > 0 && i+1 < len(os.Args) {
 			width, _ = strconv.Atoi(os.Args[i+1])
 		}
-		if err := tui.Run(slices.Contains(os.Args[2:], "--popup"), width); err != nil {
+		if err := tui.Run(slices.Contains(os.Args[2:], "--popup"), width, false); err != nil {
+			fmt.Fprintln(os.Stderr, "pulse:", err)
+			os.Exit(1)
+		}
+	case "restore": // after a crash or a reboot: the sidebar, opened on the remembered agents
+		if err := tui.Run(false, 0, true); err != nil {
 			fmt.Fprintln(os.Stderr, "pulse:", err)
 			os.Exit(1)
 		}

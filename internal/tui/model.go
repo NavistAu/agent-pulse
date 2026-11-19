@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"pulse/internal/memory"
 	"pulse/internal/record"
 	"pulse/internal/source"
 	"pulse/internal/tmux"
@@ -51,6 +52,11 @@ type model struct {
 	jump   string
 	note   string
 	noteAt time.Time
+
+	memPath    string          // where memory lives; "" keeps none (tests)
+	mem        memory.Memory   // as last read and noted
+	remembered []memory.Agent  // agents in memory with no live session
+	restore    bool            // pulse restore: open on the remembered section
 }
 
 const (
@@ -104,7 +110,83 @@ func (m *model) apply(s snapMsg) {
 	}
 	m.recs, m.panes = s.recs, s.panes
 	m.follow()
+	m.remember(true)
 }
+
+// remember reads memory again (another sidebar may have written it), notes the live sessions when
+// note is set, saves, and works out what is remembered.
+func (m *model) remember(note bool) {
+	if m.memPath == "" {
+		return
+	}
+	m.mem = memory.Load(m.memPath)
+	if note {
+		memory.Note(m.mem, m.recs, m.panes, m.now)
+		_ = memory.Save(m.memPath, m.mem) // shortcut: a failed save waits for the next record
+	}
+	m.remembered = memory.Remembered(m.mem, m.recs, m.panes)
+	if m.restore && len(m.remembered) > 0 {
+		m.sel, m.restore = memSel+m.remembered[0].Session, false
+	}
+}
+
+func (m *model) selectedMem() (memory.Agent, bool) {
+	for _, a := range m.remembered {
+		if memSel+a.Session == m.sel {
+			return a, true
+		}
+	}
+	return memory.Agent{}, false
+}
+
+// order is every selectable id, live sessions then remembered agents, as drawn.
+func (m *model) order() []string {
+	var ids []string
+	for _, r := range m.rows() {
+		ids = append(ids, r.Rec.Session)
+	}
+	for _, a := range m.remembered {
+		ids = append(ids, memSel+a.Session)
+	}
+	return ids
+}
+
+// act resumes or forgets the remembered agents at a level around the selection.
+func (m *model) act(resume bool, level string) tea.Cmd {
+	sel, ok := m.selectedMem()
+	if !ok && level != "all" {
+		m.say("select a remembered agent")
+		return nil
+	}
+	as := scope(m.remembered, sel, level)
+	if len(as) == 0 {
+		return nil
+	}
+	m.mem = memory.Load(m.memPath)
+	ws := rebuilds(as, m.mem.Layouts)
+	for _, a := range as {
+		delete(m.mem.Agents, a.Session) // resumed, each comes back live and is noted again
+	}
+	_ = memory.Save(m.memPath, m.mem)
+	m.remembered = memory.Remembered(m.mem, m.recs, m.panes)
+	m.sel = m.home()
+	if !resume {
+		m.say(fmt.Sprintf("forgot %d", len(as)))
+		return nil
+	}
+	m.say(fmt.Sprintf("resuming %d in %d window%s", len(as), len(ws), plural(len(ws))))
+	socket := m.socket
+	return func() tea.Msg {
+		for _, w := range ws {
+			if _, err := tmux.Resume(socket, w); err != nil {
+				return noteMsg("resume failed: " + err.Error())
+			}
+		}
+		return nil
+	}
+}
+
+type noteMsg string
 
 // follow moves the selection to the person's current pane whenever their focus moves; between
 // moves, the keys move it.
@@ -196,15 +278,15 @@ func (m *model) selected() (Row, bool) {
 }
 
 func (m *model) move(d int) {
-	rows := m.rows()
-	for i, r := range rows {
-		if r.Rec.Session == m.sel && i+d >= 0 && i+d < len(rows) {
-			m.sel = rows[i+d].Rec.Session
+	ids := m.order()
+	for i, id := range ids {
+		if id == m.sel && i+d >= 0 && i+d < len(ids) {
+			m.sel = ids[i+d]
 			return
 		}
 	}
-	if len(rows) > 0 && m.sel == "" {
-		m.sel = rows[0].Rec.Session
+	if len(ids) > 0 && m.sel == "" {
+		m.sel = ids[0]
 	}
 }
 
@@ -281,6 +363,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case panesMsg:
 		m.panes = msg
 		m.follow()
+		m.remember(false)
+	case noteMsg:
+		m.say(string(msg))
 	case tea.MouseClickMsg:
 		y := msg.Mouse().Y - m.listAt + m.offset
 		if y >= 0 && y < len(m.lines) && m.lines[y].Session != "" {
@@ -299,7 +384,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "n", "tab":
 			m.next()
 		case "enter":
+			if _, ok := m.selectedMem(); ok {
+				return m, m.act(true, "agent")
+			}
 			return m, m.goTo()
+		case "r", "R", "ctrl+r", "A":
+			return m, m.act(true, map[string]string{"r": "agent", "R": "window", "ctrl+r": "session", "A": "all"}[k])
+		case "x", "X", "ctrl+x":
+			return m, m.act(false, map[string]string{"x": "agent", "X": "window", "ctrl+x": "session"}[k])
 		case "i":
 			if r, ok := m.selected(); ok && r.Ended.IsZero() && r.Pane.ID != "" {
 				socket, pane := m.socket, r.Pane.ID
@@ -342,6 +434,7 @@ func (m *model) Render() string {
 	if len(rows) == 0 {
 		m.lines = []Line{{Text: dim.Render(" no Claude sessions on this tmux server")}}
 	}
+	m.lines = append(m.lines, rememberedLines(m.remembered, m.sel, m.now, w)...)
 	first, last := -1, -1
 	for i, l := range m.lines {
 		if l.Session == m.sel {
@@ -373,6 +466,8 @@ func (m *model) Render() string {
 	var insp []string
 	if r, ok := m.selected(); ok {
 		insp = Inspect(r, m.seen, m.now, m.newest(), m.burn(r.Rec.Session), w-1)
+	} else if a, ok := m.selectedMem(); ok {
+		insp = inspectRemembered(a, m.now, w-1)
 	}
 	for i := range ih {
 		s := ""
@@ -386,6 +481,9 @@ func (m *model) Render() string {
 	}
 
 	foot := dim.Render(" ↑↓ select  ⏎ go  n needs you  i park  q quit")
+	if _, ok := m.selectedMem(); ok {
+		foot = dim.Render(" ⏎/r resume  R window  ^R session  A all  x forget")
+	}
 	if m.note != "" {
 		foot = " " + amber.Render(m.note)
 	}
@@ -395,9 +493,10 @@ func (m *model) Render() string {
 
 // Run shows the sidebar until q. Enter or a click moves this client to the session's pane; as a
 // popup it then quits.
-func Run(popup bool, width int) error {
+func Run(popup bool, width int, restore bool) error {
 	m := newModel(record.Socket(os.Getenv("TMUX")))
 	m.popup, m.width, m.pane = popup, width, os.Getenv("TMUX_PANE")
+	m.memPath, m.restore = memory.Path(), restore
 	p := tea.NewProgram(m)
 	c, err := source.Client()
 	if err != nil {

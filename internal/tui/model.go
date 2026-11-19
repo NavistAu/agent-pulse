@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -405,13 +406,21 @@ func Run(popup bool, width int) error {
 	defer c.Close()
 	go func() {
 		for {
-			first := true
+			status := ""
 			_ = source.Watch(c, func(v any) {
-				if first {
-					p.Send(statusMsg("comb live"))
-					first = false
+				recs, bad, err := record.Decode(v, m.socket)
+				s := "comb live"
+				switch {
+				case err != nil:
+					s = "comb unreadable"
+				case bad > 0:
+					// a session this binary cannot read is hidden: say so (the binary is older than the mod)
+					s = fmt.Sprintf("%d unreadable", bad)
 				}
-				recs, err := record.Decode(v, m.socket)
+				if s != status {
+					p.Send(statusMsg(s))
+					status = s
+				}
 				if err != nil {
 					return
 				}

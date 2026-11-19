@@ -113,30 +113,32 @@ type Record struct {
 
 // Decode turns the SDK's value of pulse.sessions (nil when there are none) into the records
 // of one tmux server, sorted by session id. Records from other servers or outside tmux are dropped.
-func Decode(v any, socket string) ([]Record, error) {
+// unreadable counts the records this binary could not parse, which are left out.
+func Decode(v any, socket string) (recs []Record, unreadable int, err error) {
 	if v == nil {
-		return nil, nil
+		return nil, 0, nil
 	}
 	b, err := json.Marshal(v)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	var all map[string]json.RawMessage
 	if err := json.Unmarshal(b, &all); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	var out []Record
 	for _, raw := range all {
 		var r Record
 		if json.Unmarshal(raw, &r) != nil {
-			continue // one session publishing a field this binary cannot read must not hide the rest
+			unreadable++ // one session publishing a field this binary cannot read must not hide the rest
+			continue
 		}
 		if r.Tmux != nil && r.Tmux.Socket == socket {
 			out = append(out, r)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Session < out[j].Session })
-	return out, nil
+	return out, unreadable, nil
 }
 
 // Socket is the server socket path from a $TMUX value ("<socket>,<pid>,<session>").

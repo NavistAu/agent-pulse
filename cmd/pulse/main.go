@@ -79,7 +79,7 @@ func tab(args []string) string {
 	if err != nil {
 		return ""
 	}
-	recs, err := record.Decode(v, args[0])
+	recs, _, err := record.Decode(v, args[0])
 	if err != nil {
 		return ""
 	}

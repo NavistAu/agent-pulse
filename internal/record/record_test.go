@@ -29,7 +29,7 @@ const two = `{
 }`
 
 func TestDecodeKeepsOneServerSortedBySession(t *testing.T) {
-	recs, err := Decode(value(t, two), "/tmp/tmux-501/default")
+	recs, _, err := Decode(value(t, two), "/tmp/tmux-501/default")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestDecodeKeepsOneServerSortedBySession(t *testing.T) {
 }
 
 func TestDecodeNilIsNoSessions(t *testing.T) {
-	recs, err := Decode(nil, "/tmp/tmux-501/default")
+	recs, _, err := Decode(nil, "/tmp/tmux-501/default")
 	if err != nil || len(recs) != 0 {
 		t.Fatalf("got %v %v", recs, err)
 	}
@@ -70,8 +70,8 @@ func TestDecodeSkipsOnlyTheRecordItCannotRead(t *testing.T) {
  "bad":  {"session":"bad","state":"background","subagents":{"x":{"type":"Explore","startedAt":1,"movedAt":1.5}},
           "tmux":{"socket":"/tmp/tmux-501/default","pane":"%2"}}
 }`)
-	recs, err := Decode(v, "/tmp/tmux-501/default")
-	if err != nil || len(recs) != 1 || recs[0].Session != "good" {
+	recs, bad, err := Decode(v, "/tmp/tmux-501/default")
+	if err != nil || bad != 1 || len(recs) != 1 || recs[0].Session != "good" {
 		t.Fatalf("got %+v %v", recs, err)
 	}
 }

@@ -490,3 +490,15 @@ test('a main turn end logs what a Jev check would send, masked, and a declared w
   await s.clock.settle()
   expect(s.files['/h/.local/state/pulse/judge/s1.jsonl']!.trim().split('\n')).toHaveLength(1)
 })
+
+test('a subagent cannot ring or wait on the person', async ($, on) => {
+  const s = stubEngine(on)
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  for (const tool of ['mcp__pulse__ring', 'mcp__pulse__wait']) {
+    const r = await $.tool.call({ tool, reason: 'awaiting deploy task completion', agentId: 'a1' } as never)
+    expect(JSON.stringify(r)).toContain('cannot alert the person')
+  }
+  expect((await s.look()).state).not.toBe('blocked')
+  await $.tool.call({ tool: 'mcp__pulse__ring', reason: 'code expires' } as never)
+  expect((await s.look()).state).toBe('blocked')
+})

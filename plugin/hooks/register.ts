@@ -304,6 +304,9 @@ export const RING_TOOL = {
   isDeferred: false,
 }
 
+export const SUBAGENT_REFUSAL =
+  'refused: a subagent cannot alert the person. Report what you need in your result to the agent that started you, and do not wait on the person.'
+
 export const WAIT_TOOL = {
   name: 'wait',
   description:
@@ -365,6 +368,11 @@ export const register: Register = on => {
       await change($, () => { delete L.compacting })
     }
   }).catch(($, e, next) => next(e))
+
+  // Subagents inherit every session tool, but only the main thread speaks for
+  // the session: a subagent's need goes through its coordinator, never a bell.
+  on('tool.call', { tool: /^mcp__pulse__(ring|wait)$/ }, async ($, e, next) =>
+    agentOf(e) === MAIN ? next(e) : { result: SUBAGENT_REFUSAL })
 
   on('tool.call', { tool: /^mcp__pulse__ring$/ }, async ($, e) => {
     await change($, now => ring(L, String((e as { reason?: unknown }).reason ?? 'urgent'), now))

@@ -1,6 +1,6 @@
 {
   "name": "pulse",
-  "version": "0.5.4",
+  "version": "0.5.5",
   "description": "Live state of each Claude Code session for tmux: lanes, blocked/awaiting, bells",
   "author": { "name": "Joshua Hogendorn" },
   "types": "./types/index.d.ts"

@@ -393,6 +393,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.act(true, map[string]string{"r": "agent", "R": "window", "ctrl+r": "session", "A": "all"}[k])
 		case "x", "X", "ctrl+x":
 			return m, m.act(false, map[string]string{"x": "agent", "X": "window", "ctrl+x": "session"}[k])
+		case "f":
+			if r, ok := m.selected(); ok && r.Rec.Handover && r.Ended.IsZero() && r.Pane.ID != "" {
+				socket, pane, cwd, cmd := m.socket, r.Pane.ID, r.Rec.Cwd, freshCommand(r.Rec.Session)
+				return m, func() tea.Msg {
+					if err := tmux.Respawn(socket, pane, cwd, cmd); err != nil {
+						return noteMsg("fresh session failed: " + err.Error())
+					}
+					return noteMsg("fresh session from the handover")
+				}
+			}
 		case "i":
 			if r, ok := m.selected(); ok && r.Ended.IsZero() && r.Pane.ID != "" {
 				socket, pane := m.socket, r.Pane.ID

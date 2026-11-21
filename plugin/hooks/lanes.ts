@@ -187,15 +187,15 @@ export function keepaliveDue(l: Lanes, state: State, ttl: number, now: number): 
   return !l.keepalive || l.keepalive.at < l.lastRequest
 }
 
-// Above this the engine's idle compaction sometimes runs and a cold return is worth avoiding
-// (design doc §3); below it, going cold costs little.
-export const COMPACT_ABOVE = 150_000
+// Above this, half of idle sessions come back and a cold return (a 2× write of the whole context)
+// costs more than a handover and a fresh start; below it, few return and a rebuild is cheap (design doc §3).
+export const HANDOVER_ABOVE = 100_000
 
-export type Decision = 'keepalive' | 'compact' | 'cold'
+export type Decision = 'keepalive' | 'handover' | 'cold'
 
-// What the cache policy would do as an idle session's cache is about to expire: once per cache
-// lifetime, in the last KEEP_BEFORE. Log-only for now (design doc §3): keep warm what will be used
-// again soon, compact a big context nobody is coming back to soon, let the rest go cold.
+// What the cache policy does as an idle session's cache is about to expire: once per cache lifetime,
+// in the last KEEP_BEFORE. Keep warm what its own moving work will use again soon; have a big
+// context write a handover once (its turn also keeps the cache warm another hour); let the rest go cold.
 export function decide(l: Lanes, state: State, ttl: number, now: number, context: number, parked: boolean): Decision | undefined {
   if (state === 'working' || state === 'blocked' || !l.lastRequest || l.policyAt === l.lastRequest) return undefined
   const left = l.lastRequest + ttl - now
@@ -203,7 +203,7 @@ export function decide(l: Lanes, state: State, ttl: number, now: number, context
   l.policyAt = l.lastRequest
   if (parked) return 'cold'
   if (keepaliveDue(l, state, ttl, now)) return 'keepalive'
-  return context >= COMPACT_ABOVE ? 'compact' : 'cold'
+  return context >= HANDOVER_ABOVE && !l.handover ? 'handover' : 'cold'
 }
 
 export function keepaliveSent(l: Lanes, now: number) {
@@ -288,6 +288,7 @@ export function personPrompted(l: Lanes) {
   delete l.peer
   delete l.belled
   delete l.keepalive
+  delete l.handover // the person came back to this session: its handover is stale
   delete l.rang // the person answered it: nobody need ask which agent rang
 }
 
@@ -317,5 +318,6 @@ export function record(l: Lanes, m: Meta, now: number) {
     main: l.main, compacting: l.compacting ?? 0, peer: l.peer ?? '', failed: l.failed ?? '',
     subagents: l.subagents ?? {}, keepalives: l.keepalive?.count ?? 0, tasks: l.tasks ?? { created: 0, completed: 0 }, fg: l.fg, agents: l.agents, background: l.background,
     backgroundUncertain: l.uncertain, crons: l.crons, blocked: visible, rang: l.rang ?? { at: 0, critical: false }, waits: l.waits?.reason ?? '',
+    handover: l.handover === 'written',
   }
 }

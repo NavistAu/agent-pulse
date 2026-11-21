@@ -75,6 +75,12 @@ func scope(rs []memory.Agent, sel memory.Agent, level string) []memory.Agent {
 	return out
 }
 
+// freshCommand starts a new Claude session from the handover the mod saved for session: the
+// way back to the old one stays in the handover's first line and in `r` once it is remembered.
+func freshCommand(session string) string {
+	return fmt.Sprintf(`claude "Read ~/.local/state/pulse/handover/%s.md and continue the work it hands over. The earlier session is claude --resume %s if you need its detail."`, session, session)
+}
+
 // rebuilds groups agents into the windows to bring back, each with its remembered layout and one
 // `claude --resume` per pane, panes in their old order. A layout for another pane count fails in
 // Resume, so a window brought back in part keeps tmux's own.

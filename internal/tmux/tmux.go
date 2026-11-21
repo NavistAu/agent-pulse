@@ -50,6 +50,18 @@ func TogglePark(socket, pane string) error {
 	return exec.Command("tmux", "-S", socket, "set-option", "-p", "-t", pane, "@pulse_idle", "1").Run()
 }
 
+// Respawn replaces pane's process with a fresh shell in cwd and types command into it, as Resume does.
+// It ends whatever ran there: the caller keeps a way back (a Claude session stays resumable).
+func Respawn(socket, pane, cwd, command string) error {
+	if err := exec.Command("tmux", "-S", socket, "respawn-pane", "-k", "-t", pane, "-c", cwd).Run(); err != nil {
+		return err
+	}
+	if err := exec.Command("tmux", "-S", socket, "send-keys", "-t", pane, "-l", command).Run(); err != nil {
+		return err
+	}
+	return exec.Command("tmux", "-S", socket, "send-keys", "-t", pane, "Enter").Run()
+}
+
 // Panes is every pane on the server at socket, by pane id.
 func Panes(socket string) (map[string]Pane, error) {
 	out, err := exec.Command("tmux", "-S", socket, "list-panes", "-a", "-F", format).Output()

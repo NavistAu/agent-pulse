@@ -543,6 +543,9 @@ func Inspect(r Row, seen map[string]Seen, now time.Time, newest string, burn []f
 		out = append(out, label("kept")+text.Render(fmt.Sprintf("warm by %d keepalive", rec.Keepalives))+
 			dim.Render(map[bool]string{true: "s", false: ""}[rec.Keepalives > 1]))
 	}
+	if rec.Handover {
+		out = append(out, label("handed")+text.Render("over")+dim.Render(" · f: a fresh session from it, cheaper than a cold return"))
+	}
 	if t := rec.Tasks; t.Created > 0 {
 		out = append(out, label("tasks")+meter(float64(t.Completed)/float64(t.Created), 10, green)+" "+
 			text.Render(fmt.Sprintf("%d/%d", t.Completed, t.Created)))

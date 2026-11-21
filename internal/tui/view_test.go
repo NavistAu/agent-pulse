@@ -382,3 +382,15 @@ func TestTheWindowRuleNamesItsProject(t *testing.T) {
 		t.Errorf("too narrow for the project, still shown: %q", head)
 	}
 }
+
+func TestInspectOffersAFreshSessionFromAHandover(t *testing.T) {
+	now := time.UnixMilli(10_000_000)
+	r := Row{Rec: record.Record{Session: "s1", State: "awaiting", Handover: true}}
+	got := ansi.Strip(strings.Join(Inspect(r, nil, now, "", nil, 100), "\n"))
+	if !strings.Contains(got, "f: a fresh session from it") {
+		t.Fatalf("no fresh-session offer in:\n%s", got)
+	}
+	if c := freshCommand("s1"); !strings.Contains(c, "~/.local/state/pulse/handover/s1.md") || !strings.Contains(c, "claude --resume s1") {
+		t.Fatalf("fresh command: %s", c)
+	}
+}

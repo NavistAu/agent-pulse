@@ -31,6 +31,12 @@ sets `status-interval 1` (spinners) and binds `prefix C-p` to the popup.
 - Parking: `M-i` (or `i` in the sidebar) marks a pane's agent idle on purpose (`@pulse_idle`). A
   parked agent, or one whose pane is collapsed (`@precollapse_h`, `M-m`), is drawn faint, needs
   nothing, gets no done bell and no keepalive; it still rings when it asks or fails.
+- Handover: when the cache of an idle session over 100k context is about to expire, and no work of
+  its own is moving, pulse asks the agent once for a handover. It is saved to
+  `~/.local/state/pulse/handover/<session>.md`, and the sidebar shows `handed over`. If you come back
+  after the cache has gone cold, `f` replaces the pane with a fresh session that reads the handover.
+  That is cheaper than a cold return, and `claude --resume <id>` still opens the old session.
+  `PULSE_HANDOVER=0` turns it off.
 - Restore: the sidebars remember every agent's tmux session, window, pane, folder and the window's
   layout (`~/.local/state/pulse/memory.json`, kept 7 days). An agent whose session is gone, from a
   crash, a reboot or a plain exit, shows under **remembered**. On one: `enter`/`r` resumes it

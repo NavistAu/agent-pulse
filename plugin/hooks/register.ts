@@ -125,6 +125,16 @@ async function logPolicy($: EngineInterface, entry: Record<string, unknown>) {
   await $.fs.write(path, old + JSON.stringify({ at: await $.clock.now(), ...entry }) + '\n')
 }
 
+// An idle agent's handover, where the sidebar's fresh-session key reads it: `<state>/handover/<session>.md`.
+async function saveHandover($: EngineInterface, text: string) {
+  const home = await $.env.get('HOME')
+  if (!home) return
+  const id = await $.session.id()
+  await $.fs.write(`${home}/.local/state/pulse/handover/${id}.md`,
+    `<!-- pulse handover from ${await $.session.cwd()}, session ${id} (claude --resume ${id}) -->\n\n${text.trim()}\n`)
+  await change($, () => { if (L.handover === 'asked') L.handover = 'written' })
+}
+
 // The Jev dry run's log: one line per would-be request, with the masked message, so the person can
 // count calls and cost and read exactly what would leave. Local only.
 async function logJudge($: EngineInterface, ask: { state: { message: string }; tokens: number }) {
@@ -209,6 +219,11 @@ async function publishOnce($: EngineInterface) {
   if (decision) {
     await $.state.set(LANES, L)
     void logPolicy($, { kind: 'decide', decision, state, context: usage?.context.tokens ?? 0, lastRequest: L.lastRequest }).catch(() => {})
+    if (decision === 'handover' && await $.env.get('PULSE_HANDOVER') !== '0') {
+      L.handover = 'asked'
+      await $.state.set(LANES, L)
+      void $.prompt.submit({ text: HANDOVER }).catch(() => {})
+    }
   }
   if (keepaliveDue(L, state, rec.cacheTtl, now) && await $.env.get('PULSE_KEEPALIVE') !== '0' && !await parked($)) {
     keepaliveSent(L, now)
@@ -276,6 +291,12 @@ async function ownAddress($: EngineInterface): Promise<string | undefined> {
 const KEEPALIVE = 'pulse keepalive: your prompt cache is about to expire while you wait on your own background work. ' +
   'Check each running shell, monitor and subagent and say in one line each whether it is still progressing, ' +
   'hung, or waiting on the person (a prompt or confirmation). Start nothing new and stop nothing.'
+
+const HANDOVER = 'pulse handover: this session has been idle nearly an hour and its prompt cache is about to expire. ' +
+  'In case the person comes back later, they may continue in a fresh session that has none of your context. ' +
+  'Write the handover it will start from: the goal; what is done; decisions made and why; what is in progress or ' +
+  'waiting, and on whom; the exact next step; the files, branches, worktrees and commands that matter. ' +
+  'Reply with the handover only, in markdown. Start nothing new, stop nothing, and change no files.'
 
 // Mutate the lanes, then publish without waiting (the queue keeps order); a new blocker also
 // republishes once its debounce has passed.
@@ -350,6 +371,10 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     await change($, () => turnEnd(L, agentOf(e), e.turnId))
+    if (!e.agentId && L.handover === 'asked') {
+      if (e.reason === 'answer' && e.answer.trim()) await saveHandover($, e.answer).catch(() => {})
+      return next(e) // pulse's own turn: nothing to judge
+    }
     // dry: what a Jev check would send, logged here only (a declared wait needs no judging)
     const ask = !e.agentId && e.reason === 'answer' && !L.waits ? wouldAsk(e.answer) : undefined
     if (ask) void logJudge($, ask).catch(() => {})

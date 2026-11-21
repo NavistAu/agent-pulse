@@ -21,13 +21,14 @@ function stubEngine(on: On, env: Record<string, string> = {}, now = 1000) {
     paneOptions: '|', // the pane's "@pulse_idle|@precollapse_h"
     mtimes: {} as Record<string, number>, // fs.list mtimeMs by path
     context: undefined as readonly string[] | undefined, // what the last prompt carried to the model
+    prompts: [] as string[], // every prompt submitted, the mod's own included
   }
   on('session.id', () => ({ value: s.session }))
   on('session.cwd', () => ({ value: '/w' }))
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('turn.start', (_$, e) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
-  on('prompt.submit', (_$, e) => { s.context = e.context; return { text: e.text } })
+  on('prompt.submit', (_$, e) => { s.context = e.context; s.prompts.push(e.text); return { text: e.text } })
   on('session.info', () => ({ value: { transcriptPath: '/t/s1.jsonl', scratchpadDir: '/tmp/c/p/s1/scratchpad' } }) as never)
   on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
   on('classic.Stop', () => ({}))
@@ -344,6 +345,30 @@ const emptyLanes = {
   main: false, turns: {}, stopped: false, calls: {}, fg: {}, agents: {},
   background: [], crons: [], uncertain: false, blocked: {}, lastRequest: 0, title: '',
 }
+
+test('a big idle session is asked for a handover once as its cache expires; its answer is saved for a fresh start', async ($, on) => {
+  const s = stubEngine(on)
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 200_000, window: 1_000_000 } } }) as never)
+  const store = new Map<string, unknown>([['lanes', { ...emptyLanes, lastRequest: 1000 }]]) // its last request just now
+  on('state.get', (_$, e) => ({ value: { value: store.get(e.key), version: 1 } }) as never)
+  on('state.set', (_$, e) => { store.set(e.key, e.value); return { value: { version: 1 } } as never })
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await s.clock.advance(200_000) // the 5-min cache still has over a minute left
+  expect(s.prompts.filter(p => p.startsWith('pulse handover'))).toHaveLength(0)
+  await s.clock.advance(60_000)
+  expect(s.prompts.filter(p => p.startsWith('pulse handover'))).toHaveLength(1)
+  await $.turn.start(turn('h'))
+  await $.turn.complete({ ...done('h'), answer: '## Goal\nship it' })
+  await s.clock.settle()
+  expect(s.files['/h/.local/state/pulse/handover/s1.md']).toContain('## Goal\nship it')
+  expect(s.files['/h/.local/state/pulse/handover/s1.md']).toContain('claude --resume s1')
+  expect(s.files['/h/.local/state/pulse/judge/s1.jsonl']).toBeUndefined() // pulse's own turn is not judged
+  expect((await s.look()).handover).toBe(true)
+  await s.clock.advance(300_000) // the next expiry: already handed over, so it goes cold
+  expect(s.prompts.filter(p => p.startsWith('pulse handover'))).toHaveLength(1)
+  await $.prompt.submit({ text: 'back', wait: false, origin: { kind: 'composer' } })
+  expect((await s.look()).handover).toBe(false)
+})
 
 const CONF = '/h/.local/state/pulse/pulse.tmux'
 

@@ -61,6 +61,9 @@ func NextWake(crons []record.Cron, now time.Time) (time.Duration, bool) {
 func Badge(r record.Record, now time.Time) string {
 	switch r.State {
 	case "awaiting":
+		if r.MayNeed > 0 { // the judge thinks it asks: the sidebar's amber check
+			return "? " + Minutes(since(IdleFrom(r), now))
+		}
 		return "◆ " + Minutes(since(IdleFrom(r), now))
 	case "sleeping":
 		if d, ok := NextWake(r.Crons, now); ok {

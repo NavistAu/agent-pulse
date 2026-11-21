@@ -289,6 +289,8 @@ export function personPrompted(l: Lanes) {
   delete l.belled
   delete l.keepalive
   delete l.handover // the person came back to this session: its handover is stale
+  delete l.judging
+  delete l.mayNeed
   delete l.rang // the person answered it: nobody need ask which agent rang
 }
 
@@ -318,6 +320,6 @@ export function record(l: Lanes, m: Meta, now: number) {
     main: l.main, compacting: l.compacting ?? 0, peer: l.peer ?? '', failed: l.failed ?? '',
     subagents: l.subagents ?? {}, keepalives: l.keepalive?.count ?? 0, tasks: l.tasks ?? { created: 0, completed: 0 }, fg: l.fg, agents: l.agents, background: l.background,
     backgroundUncertain: l.uncertain, crons: l.crons, blocked: visible, rang: l.rang ?? { at: 0, critical: false }, waits: l.waits?.reason ?? '',
-    handover: l.handover === 'written',
+    handover: l.handover === 'written', mayNeed: l.mayNeed ?? 0,
   }
 }

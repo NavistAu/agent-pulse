@@ -98,6 +98,7 @@ type Record struct {
 	Tasks               Tasks            `json:"tasks"`
 	Keepalives          int              `json:"keepalives"` // keepalive turns pulse sent since the person's last prompt
 	Handover            bool             `json:"handover"`   // the idle agent wrote a handover since the person's last prompt
+	MayNeed             float64          `json:"mayNeed"`    // the judge's p that the last turn end waits on the person; 0 below its threshold
 	StartedAt           int64            `json:"startedAt"`  // when the session began (its first launch, if resumed)
 	Context             *Context         `json:"context"`
 	Cost                float64          `json:"cost"` // USD so far

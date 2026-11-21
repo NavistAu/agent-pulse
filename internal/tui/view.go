@@ -218,6 +218,10 @@ func classify(r Row, seen map[string]Seen, now time.Time) Status {
 	case "unsure":
 		return Status{Word: "check", Glyph: "?", Style: amber, Needs: true, Detail: "stopped without saying it was done"}
 	case "awaiting":
+		if rec.MayNeed > 0 { // judged, not declared: amber, never the red of a declared wait
+			return Status{Word: "check", Glyph: "?", Style: amber, Needs: true,
+				Detail: fmt.Sprintf("may need you (judged %.0f%%)", rec.MayNeed*100)}
+		}
 		// With no reading yet (just loaded), judge by how long it has been finished.
 		if left > 0 || (!hasCache && since < time.Duration(max(rec.CacheTTL, 300_000))*time.Millisecond) {
 			return Status{Word: "done", Glyph: "◆", Style: green.Bold(true), Needs: true, Detail: "finished"}

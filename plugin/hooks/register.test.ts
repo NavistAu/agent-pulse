@@ -499,21 +499,60 @@ test('the person prompting a session with an hour-silent shell tells the agent w
   expect(s.context).toBeUndefined()
 })
 
-test('a main turn end logs what a Jev check would send, masked, and a declared wait logs nothing', async ($, on) => {
+test('a main turn end asks the judge off the turn path; a yes shows as mayNeed until the session moves on', async ($, on) => {
   const s = stubEngine(on)
+  const asked: { url: string; body: string }[] = []
+  let answer = 0.8
+  let release: (() => void) | undefined
+  on('http.fetch', async (_$, e) => {
+    asked.push({ url: e.url, body: e.init?.body ?? '' })
+    if (release === undefined) await new Promise<void>(r => { release = r }) // the first call answers when the test says
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ answers: { needs: { type: 'noul', noul: answer } } }) } }
+  })
   await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
   await $.turn.start(turn('t1'))
-  await $.turn.complete({ ...done('t1'), answer: 'Deployed to 10.0.0.8. Say go and I will merge.' })
+  await $.turn.complete({ ...done('t1'), answer: 'Deployed to 10.0.0.8. Say go and I will merge.' }) // returns before the judge answers
   await s.clock.settle()
-  const line = JSON.parse(s.files['/h/.local/state/pulse/judge/s1.jsonl']!.trim())
-  expect(line).toMatchObject({ cwd: '/w', message: 'Deployed to <ip>. Say go and I will merge.' })
-  await $.turn.start(turn('t2'))
+  expect(asked[0]!.url).toBe('http://judge.local:8089/v1/systemone')
+  expect(JSON.parse(asked[0]!.body).state.message).toBe('Deployed to <ip>. Say go and I will merge.')
+  expect((await s.look()).mayNeed).toBe(0)
+  release!()
+  await s.clock.settle()
+  expect((await s.look()).mayNeed).toBe(0.8)
+  expect(JSON.parse(s.files['/h/.local/state/pulse/judge/s1.jsonl']!.trim())).toMatchObject({ cwd: '/w', p: 0.8 })
+  await $.turn.start(turn('t2')) // the session moved on: the old yes is stale
+  expect((await s.look()).mayNeed).toBe(0)
+  answer = 0.2
+  await $.turn.complete({ ...done('t2'), answer: 'All done, tests pass.' })
+  await s.clock.settle()
+  expect((await s.look()).mayNeed).toBe(0) // a no shows nothing
+  // a declared wait and a subagent's turn are not judged
+  await $.turn.start(turn('t3'))
   await $.tool.call({ tool: 'mcp__pulse__wait', reason: 'review' } as never)
-  await $.turn.complete({ ...done('t2'), answer: 'Over to you.' })
+  await $.turn.complete({ ...done('t3'), answer: 'Over to you.' })
   await $.turn.start({ text: 'go', turnId: 's', agentId: 'a1' } as never)
   await $.turn.complete({ ...done('s'), agentId: 'a1', answer: 'subagent report' } as never)
+  await $.turn.start({ text: 'The pulse plugin sent a message:\npulse keepalive: check each shell', turnId: 'k' })
+  await $.turn.complete({ ...done('k'), answer: 'build: still progressing' })
   await s.clock.settle()
-  expect(s.files['/h/.local/state/pulse/judge/s1.jsonl']!.trim().split('\n')).toHaveLength(1)
+  expect(asked).toHaveLength(2) // nor a keepalive turn pulse itself prompted
+})
+
+test('a judge answer that comes after the person prompts is dropped', async ($, on) => {
+  const s = stubEngine(on)
+  let release!: () => void
+  on('http.fetch', async () => {
+    await new Promise<void>(r => { release = r })
+    return { value: { status: 200, ok: true, headers: {}, text: '{"answers":{"needs":{"type":"noul","noul":0.9}}}' } }
+  })
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await $.turn.start(turn('t1'))
+  await $.turn.complete({ ...done('t1'), answer: 'Which option do you want?' })
+  await s.clock.settle()
+  await $.prompt.submit({ text: 'the first', wait: false, origin: { kind: 'composer' } })
+  release()
+  await s.clock.settle()
+  expect((await s.look()).mayNeed).toBe(0)
 })
 
 test('a subagent cannot ring or wait on the person', async ($, on) => {

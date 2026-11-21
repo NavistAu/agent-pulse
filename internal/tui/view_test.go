@@ -394,3 +394,16 @@ func TestInspectOffersAFreshSessionFromAHandover(t *testing.T) {
 		t.Fatalf("fresh command: %s", c)
 	}
 }
+
+func TestAJudgedYesShowsAmberCheckNotDone(t *testing.T) {
+	now := time.UnixMilli(10_000_000)
+	r := Row{Rec: record.Record{Session: "s1", State: "awaiting", MayNeed: 0.83, Since: now.UnixMilli()}}
+	s := classify(r, nil, now)
+	if s.Word != "check" || !s.Needs || !strings.Contains(s.Detail, "83%") {
+		t.Fatalf("got %+v", s)
+	}
+	r.Rec.MayNeed = 0
+	if s := classify(r, nil, now); s.Word == "check" {
+		t.Fatalf("no judgment still shows check: %+v", s)
+	}
+}

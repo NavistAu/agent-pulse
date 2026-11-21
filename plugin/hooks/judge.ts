@@ -1,7 +1,7 @@
-// What pulse would ask a judgment model (Jev) at a main turn end: does the agent's last message
-// leave the work waiting on the person? Dry for now: nothing is sent; each would-be request is
-// logged locally, masked as it would leave, to measure calls and cost in real use and to review
-// what would go out (design doc §4).
+// What pulse asks a judgment model at a main turn end: does the agent's last message leave the
+// work waiting on the person? Asked of Clef-Flash on the LAN (svc.clef on lan-host, the Jev
+// request shape), so nothing leaves the network; each request is also logged locally, masked,
+// with its answer (design doc §4).
 
 // Masks applied before anything could leave: secrets first, then what places the person.
 const MASKS: [RegExp, string][] = [
@@ -35,7 +35,24 @@ export const QUESTION = {
   },
 }
 
-// One would-be request: the masked state, and its size as the client estimates (body bytes / 4).
+// Where the judge listens; PULSE_JUDGE_URL overrides it.
+export const JUDGE_URL = 'http://judge.local:8089/v1/systemone'
+export const JUDGE_TIMEOUT = 45_000 // CPU-bound: about 18 s a call, more when calls queue
+export const MAY_NEED = 0.5 // at or above: amber `check`, never a bell (design doc §4)
+
+export function judgeBody(state: { message: string }): string {
+  return JSON.stringify({ model: 'clef-flash', state, questions: QUESTION })
+}
+
+// The probability the message waits on the reader, or undefined when the answer is not one.
+export function judged(text: string): number | undefined {
+  try {
+    const p = JSON.parse(text)?.answers?.needs?.noul
+    return typeof p === 'number' && p >= 0 && p <= 1 ? p : undefined
+  } catch { return undefined }
+}
+
+// One request: the masked state, and its size as the client estimates (body bytes / 4).
 export function wouldAsk(answer: string): { state: { message: string }; tokens: number } | undefined {
   if (!answer.trim()) return undefined
   const state = { message: mask(answer) }

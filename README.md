@@ -10,6 +10,11 @@ background · sleeping (only wakeups/crons pending) · awaiting (nothing pending
 The model can escalate with the `mcp__pulse__ring` tool, or say it cannot go on without you with
 `mcp__pulse__wait` (shown as `you`, red, one bell, no keepalive); both clear on your next prompt.
 
+At each turn end, a local decision model (Clef-Flash on lan-host, `svc.clef` in the example.internal repo)
+judges whether the agent's last message waits on you. A yes shows as amber `check` (`?` on the tab),
+never a bell, until the session moves on. The turn never waits for the answer. `PULSE_JUDGE=0` turns
+it off, and `PULSE_JUDGE_URL` points it somewhere else.
+
 Check it: `comb get --global pulse.sessions`.
 
 ## The pulse binary

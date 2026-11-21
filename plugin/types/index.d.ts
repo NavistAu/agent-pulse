@@ -35,6 +35,8 @@ export type Lanes = {
   rang?: { at: number; critical: boolean } // the last bell this session rang, so the sidebar can say which agent it was
   waits?: { reason: string; at: number } // the agent declared it waits on the person (pulse_wait); cleared by their next prompt
   policyAt?: number // the lastRequest the cache policy last decided for: once per cache lifetime
+  judging?: string // the main turn whose end is out with the judge; a newer turn or a prompt clears it
+  mayNeed?: number // the judge's p that the last turn end waits on the person, when at or above MAY_NEED
   handover?: 'asked' | 'written' // pulse asked the idle agent for a handover; written once its answer is saved
 
 }

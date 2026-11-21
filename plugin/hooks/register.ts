@@ -7,7 +7,7 @@ import {
   permissionDenied, personPrompted, syncSubagents, syncShells, hungWork, record, ring, waitOn, step, stop, subagentStart, subagentStop, task, turnEnd, turnStart,
   type Lanes, type State,
 } from './lanes'
-import { wouldAsk } from './judge'
+import { JUDGE_TIMEOUT, JUDGE_URL, judgeBody, judged, MAY_NEED, wouldAsk } from './judge'
 
 const LANES = { plugin: 'pulse', key: 'lanes' } as const
 const PUBLISHED = { plugin: 'pulse', key: 'published' } as const
@@ -27,6 +27,7 @@ async function cacheTtl($: EngineInterface) {
 let L: Lanes = empty()
 let published: { state: State; since: number; seq: number; toast?: string } | undefined
 let ready: Promise<void> | undefined
+let ownTurn = false // the main turn pulse itself prompted (keepalive, handover): its answer is no ask
 const ended = new Set<string>() // sessions whose node session.end removed: never published again
 let counter = 0
 let tty: string | undefined
@@ -137,12 +138,30 @@ async function saveHandover($: EngineInterface, text: string) {
 
 // The Jev dry run's log: one line per would-be request, with the masked message, so the person can
 // count calls and cost and read exactly what would leave. Local only.
-async function logJudge($: EngineInterface, ask: { state: { message: string }; tokens: number }) {
+async function logJudge($: EngineInterface, ask: { state: { message: string }; tokens: number }, answer: Record<string, unknown>) {
   const home = await $.env.get('HOME')
   if (!home) return
   const path = `${home}/.local/state/pulse/judge/${await $.session.id()}.jsonl`
   const old = await $.fs.read(path).catch(() => '')
-  await $.fs.write(path, old + JSON.stringify({ at: await $.clock.now(), cwd: await $.session.cwd(), tokens: ask.tokens, message: ask.state.message }) + '\n')
+  await $.fs.write(path, old + JSON.stringify({ at: await $.clock.now(), cwd: await $.session.cwd(), tokens: ask.tokens, message: ask.state.message, ...answer }) + '\n')
+}
+
+// Asks the judge about one main turn end, off the turn's path: nothing waits on it. A late answer,
+// after a newer turn or the person's prompt, is dropped; a failure or timeout shows nothing.
+async function judge($: EngineInterface, ask: { state: { message: string }; tokens: number }, turn: string) {
+  const env = await $.env.get('PULSE_JUDGE')
+  if (env === '0') return logJudge($, ask, { off: true })
+  const url = (await $.env.get('PULSE_JUDGE_URL')) || JUDGE_URL
+  const started = await $.clock.now()
+  const res = await Promise.race([
+    $.http.fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: judgeBody(ask.state) }).catch(() => undefined),
+    $.clock.sleep(JUDGE_TIMEOUT).then(() => undefined),
+  ])
+  const p = res?.ok ? judged(res.text) : undefined
+  const ms = (await $.clock.now()) - started
+  await logJudge($, ask, p === undefined ? { failed: res ? `HTTP ${res.status}` : 'no answer', ms } : { p, ms }).catch(() => {})
+  if (p === undefined || p < MAY_NEED) return
+  await change($, () => { if (L.judging === turn) L.mayNeed = p })
 }
 
 async function writeTmuxConf($: EngineInterface) {
@@ -360,7 +379,11 @@ export const register: Register = on => {
 
   on('turn.start', async ($, e, next) => {
     if (!e.agentId) branch = undefined // look the branch up again once per main turn
-    await change($, () => turnStart(L, agentOf(e), e.turnId))
+    await change($, () => {
+      turnStart(L, agentOf(e), e.turnId)
+      if (!e.agentId) { delete L.judging; delete L.mayNeed } // the session moved on: an older judgment is stale
+      if (!e.agentId) ownTurn = /pulse (keepalive|handover):/.test(e.text ?? '')
+    })
     return next(e)
   }).catch(($, e, next) => next(e))
 
@@ -375,9 +398,12 @@ export const register: Register = on => {
       if (e.reason === 'answer' && e.answer.trim()) await saveHandover($, e.answer).catch(() => {})
       return next(e) // pulse's own turn: nothing to judge
     }
-    // dry: what a Jev check would send, logged here only (a declared wait needs no judging)
-    const ask = !e.agentId && e.reason === 'answer' && !L.waits ? wouldAsk(e.answer) : undefined
-    if (ask) void logJudge($, ask).catch(() => {})
+    // a declared wait needs no judging
+    const ask = !e.agentId && e.reason === 'answer' && !L.waits && !ownTurn ? wouldAsk(e.answer) : undefined
+    if (ask) {
+      L.judging = e.turnId
+      void judge($, ask, e.turnId).catch(() => {})
+    }
     return next(e)
   }).catch(($, e, next) => next(e))
 

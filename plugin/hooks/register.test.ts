@@ -7,6 +7,7 @@ import { tmuxConf } from './register'
 // answers when the test says (`hold`).
 function stubEngine(on: On, env: Record<string, string> = {}, now = 1000) {
   const runs: string[][] = []
+  const ioEnvs: (Record<string, string> | undefined)[] = [] // the env of each comb io
   const timeouts: [string, number | undefined][] = []
   const ioInputs: string[] = [] // the record on stdin of each comb io
   const files: Record<string, string> = {}
@@ -46,7 +47,7 @@ function stubEngine(on: On, env: Record<string, string> = {}, now = 1000) {
   on('process.run', async ($, e) => {
     runs.push([...e.argv])
     timeouts.push([e.argv[0]!, e.init?.timeoutMs])
-    if (e.argv[1] === 'io') ioInputs.push(e.init?.stdin ?? '')
+    if (e.argv[1] === 'io') { ioInputs.push(e.init?.stdin ?? ''); ioEnvs.push(e.init?.env) }
     if (e.argv[0] === 'comb' && s.comb) await s.comb()
     const stdout = e.argv.includes('#{@pulse_idle}|#{@precollapse_h}') ? s.paneOptions + '\n'
       : e.argv[0] === 'comb' && e.argv[1] === 'io' ? s.prompt_cache ?? ''
@@ -58,7 +59,7 @@ function stubEngine(on: On, env: Record<string, string> = {}, now = 1000) {
   const hold = () => { let release!: () => void; held = new Promise(r => { release = r }); return release }
   // Hooks publish without waiting; a look first lets the queue run.
   const look = async () => { await clock.settle(); return last() }
-  return Object.assign(s, { runs, timeouts, files, writes, puts, last, look, clock, hold })
+  return Object.assign(s, { runs, ioEnvs, timeouts, files, writes, puts, last, look, clock, hold })
 }
 
 const turn = (turnId: string) => ({ text: 'go', turnId })
@@ -76,7 +77,8 @@ test('a plain answer ends awaiting and rings the normal bell', async ($, on) => 
   await $.classic.Stop({ stop_hook_active: false, background_tasks: [], session_crons: [] })
   await $.turn.complete(done('t1'))
   expect((await s.look())).toMatchObject({ state: 'awaiting', session: 's1', title: 'hi', tmux: { socket: '/tmp/tmux-501/default', pane: '%3' } })
-  expect(s.puts().at(-1)).toEqual(['comb', 'io', '--global', '--ttl', '15s', 'pulse.sessions.s1', 'claude_statusline.s1.prompt_cache', '-f', 'json'])
+  expect(s.puts().at(-1)).toEqual(['comb', 'io', '--global', '--ttl', '15s', 'pulse.sessions.s1', 'claude.cache', '-f', 'json'])
+  expect(s.ioEnvs.at(-1)).toEqual({ CLAUDE_CODE_SESSION_ID: 's1' })
   expect(s.files['/dev/ttys009']).toBe('\x07')
   expect(s.last().rang).toEqual({ at: expect.any(Number), critical: false }) // the record that rang says so
 })

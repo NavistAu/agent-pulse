@@ -17,10 +17,10 @@ it off, and `PULSE_JUDGE_URL` points it somewhere else.
 
 Check it: `comb get --global pulse.sessions`.
 
-Prompt-cache state comes from comb, not an estimate: the heartbeat's one `comb io` puts the record and reads
-`claude_statusline.<session id>.prompt_cache` (Claude Code's statusline value, put by scanline), and
-the next record carries `cache: {expiresAt, ttl, warm}` (`expiresAt` null: cold). The keepalive and
-handover decisions and the TUI's cache bar use `expiresAt`. With no reading (no statusline yet, comb
+Pulse needs comb; claude-comb is optional. With claude-comb installed, the prompt-cache state is its reading, not
+an estimate: the heartbeat's one `comb io` puts the record and reads `claude.cache` for this session (the session id
+is passed in the spawn's `CLAUDE_CODE_SESSION_ID`), and the next record carries `cache: {expiresAt, ttl, warm}` (`expiresAt` null: cold). The keepalive and
+handover decisions and the TUI's cache bar use `expiresAt`. Without claude-comb, or with no reading (no statusline yet, comb
 down) both fall back to the last request plus a lifetime guessed from `ENABLE_PROMPT_CACHING_1H`.
 
 ## The pulse binary

@@ -16,7 +16,7 @@ const HEARTBEAT = 5000
 const TTL = '15s' // comb drops a session that stops renewing within ~2× this
 // The prompt cache's lifetime, as the engine picks it: an hour when ENABLE_PROMPT_CACHING_1H is set
 // and FORCE_PROMPT_CACHING_5M is not. Only the fallback, for when comb has no reading of the cache
-// (comb's `claude_statusline.<sid>.prompt_cache` is the truth). shortcut: reads the switches, not
+// (claude-comb's `claude.cache` is the truth). shortcut: reads the switches, not
 // the engine's choice; drop this once comb's reading is always there.
 async function cacheTtl($: EngineInterface) {
   const on = (v?: string) => !!v && v !== '0' && v !== 'false'
@@ -231,10 +231,10 @@ async function publishOnce($: EngineInterface) {
   published = { state, since, seq, ...(reason === undefined ? {} : { toast: reason }) }
   await $.state.set(LANES, L)
   await $.state.set(PUBLISHED, published)
-  // One spawn: put the record, then read comb's reading of the cache (scanline's statusline put). That
+  // One spawn: put the record, then read comb's reading of the cache (claude-comb's `claude.cache`, for this session). That
   // reading drives this heartbeat's decisions and goes into the next record. `null` (none yet), no
   // answer or a failed put print nothing usable: no reading, so the estimate.
-  const put = await run($, ['comb', 'io', '--global', '--ttl', TTL, key(session), `claude_statusline.${session}.prompt_cache`, '-f', 'json'], { stdin: JSON.stringify(rec) })
+  const put = await run($, ['comb', 'io', '--global', '--ttl', TTL, key(session), 'claude.cache', '-f', 'json'], { stdin: JSON.stringify(rec), env: { CLAUDE_CODE_SESSION_ID: session } })
   const cache = ok(put) ? parseCache(put!.stdout) : undefined
   lastCache = cache
   // A failed put (exit 2: daemon unreachable, or it refused the data) still rings below; the next heartbeat retries.

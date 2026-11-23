@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"sort"
 	"strings"
+	"time"
 )
 
 type Fg struct {
@@ -77,6 +78,28 @@ type Tmux struct {
 	Pane   string `json:"pane"`
 }
 
+// Cache is the prompt cache as comb reports it from the statusline. ExpiresAt is 0 when it is cold.
+type Cache struct {
+	ExpiresAt int64 `json:"expiresAt"`
+	TTL       int64 `json:"ttl"`
+	Warm      bool  `json:"warm"`
+}
+
+// CacheLeft is how long the prompt cache has before it expires (zero when cold); false when
+// there is no reading. comb's reading wins; without it, the last request plus the guessed lifetime.
+func (r Record) CacheLeft(now time.Time) (time.Duration, bool) {
+	if c := r.Cache; c != nil {
+		if c.ExpiresAt == 0 {
+			return 0, true
+		}
+		return time.UnixMilli(c.ExpiresAt).Sub(now), true
+	}
+	if r.LastRequest == 0 || r.CacheTTL == 0 {
+		return 0, false
+	}
+	return time.Duration(r.CacheTTL)*time.Millisecond - now.Sub(time.UnixMilli(r.LastRequest)), true
+}
+
 // Times are epoch ms.
 type Record struct {
 	Session             string           `json:"session"`
@@ -88,6 +111,7 @@ type Record struct {
 	Since               int64            `json:"since"`
 	LastRequest         int64            `json:"lastRequest"`
 	CacheTTL            int64            `json:"cacheTtl"`
+	Cache               *Cache           `json:"cache"`       // comb's reading of the prompt cache; nil when it had none
 	BashTimeout         int64            `json:"bashTimeout"` // ms a Bash call without its own timeout may run
 	Seq                 int64            `json:"seq"`
 	Main                bool             `json:"main"`

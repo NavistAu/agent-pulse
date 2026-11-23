@@ -135,15 +135,14 @@ func Rollup(recs []record.Record, now time.Time) string {
 
 // CacheLevel is how close the prompt cache is to expiring: ok, warn (from 80%) or over.
 func CacheLevel(r record.Record, now time.Time) string {
-	if r.LastRequest == 0 || r.CacheTTL == 0 {
-		return "ok"
-	}
-	age := since(r.LastRequest, now).Milliseconds()
+	left, ok := r.CacheLeft(now)
 	switch {
-	case age < r.CacheTTL*8/10:
+	case !ok:
 		return "ok"
-	case age < r.CacheTTL:
+	case left <= 0:
+		return "over"
+	case r.CacheTTL > 0 && left < time.Duration(r.CacheTTL)*time.Millisecond/5:
 		return "warn"
 	}
-	return "over"
+	return "ok"
 }

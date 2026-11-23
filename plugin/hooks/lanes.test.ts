@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { bell, keepaliveDue, keepaliveSent, callEnd, callStart, derive, failure, subagentStart, subagentStop, task as taskEvent, elicitation, elicitationDone, empty, MAIN, permissionAsked, permissionDenied, personPrompted, syncSubagents, syncShells, hungWork, HUNG_AFTER, decide, HANDOVER_ABOVE, record, ring, step, stop, turnEnd, turnStart } from './lanes'
+import { bell, parseCache, keepaliveDue, keepaliveSent, callEnd, callStart, derive, failure, subagentStart, subagentStop, task as taskEvent, elicitation, elicitationDone, empty, MAIN, permissionAsked, permissionDenied, personPrompted, syncSubagents, syncShells, hungWork, HUNG_AFTER, decide, HANDOVER_ABOVE, record, ring, step, stop, turnEnd, turnStart } from './lanes'
 
 test('a main turn is working, and ends unsure without a Stop', () => {
   const l = empty()
@@ -384,4 +384,23 @@ test('the cache policy decides once per cache lifetime as it is about to expire:
   }
   expect(idle('background', HANDOVER_ABOVE, false, moving)[1]).toBe('keepalive')
   expect(idle('working', HANDOVER_ABOVE)[1]).toBeUndefined()
+})
+
+test('comb\'s prompt_cache is read as expiry and lifetime; nothing from comb is no reading', () => {
+  expect(parseCache('{"warm":true,"ttl":"5m","expires_at":1795074657}')).toEqual({ expiresAt: 1795074657000, ttl: 300_000, warm: true })
+  expect(parseCache('{"warm":false,"ttl":"1h","expires_at":null}')).toEqual({ expiresAt: null, ttl: 3_600_000, warm: false })
+  for (const none of ['null', '', undefined, 'garbage', '{}']) expect(parseCache(none)).toBeUndefined()
+})
+
+test('the cache policy follows comb\'s expiry over the estimate; a cold cache has nothing to decide', () => {
+  const ttl = 3_600_000
+  const l = empty()
+  step(l, MAIN, 1_000) // the estimate says 60 minutes left at 1_000
+  const at = 1_000 + 30 * 60_000
+  const warm = { expiresAt: at + 2 * 60_000, ttl, warm: true } // comb says two minutes left
+  expect(decide(l, 'awaiting', ttl, at, HANDOVER_ABOVE, false)).toBeUndefined() // the estimate alone would not act
+  expect(decide(l, 'awaiting', ttl, at, HANDOVER_ABOVE, false, warm)).toBe('handover')
+  const cold = empty()
+  step(cold, MAIN, 1_000)
+  expect(decide(cold, 'awaiting', ttl, 1_000 + ttl - 60_000, HANDOVER_ABOVE, false, { expiresAt: null, ttl, warm: false })).toBeUndefined()
 })

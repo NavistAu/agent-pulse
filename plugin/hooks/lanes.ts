@@ -169,6 +169,24 @@ export function task(l: Lanes, done: boolean) {
   else t.created++
 }
 
+// The prompt cache as comb reports it (Claude Code's statusline `prompt_cache`), times in epoch ms.
+// expiresAt is null when the cache is cold.
+export type Cache = { expiresAt: number | null; ttl: number; warm: boolean }
+
+// What `comb get <sid>.prompt_cache -f json` printed, as a Cache; undefined when comb had nothing
+// (`null`, no statusline yet, comb down, unreadable): the caller then estimates.
+export function parseCache(text: string | undefined): Cache | undefined {
+  let v: { expires_at?: unknown; ttl?: unknown; warm?: unknown } | null
+  try { v = text ? JSON.parse(text) : null } catch { return undefined }
+  const m = typeof v?.ttl === 'string' ? /^(\d+)([smh])$/.exec(v.ttl) : null
+  if (!v || !m) return undefined
+  const expires = typeof v.expires_at === 'number' ? v.expires_at * 1000 : null
+  return { expiresAt: expires, ttl: Number(m[1]) * { s: 1000, m: 60_000, h: 3_600_000 }[m[2] as 's' | 'm' | 'h'], warm: v.warm === true }
+}
+
+// When the cache expires: comb's word (0 when cold), else the last request plus the guessed lifetime.
+export const expiry = (l: Lanes, ttl: number, cache?: Cache) => cache ? cache.expiresAt ?? 0 : l.lastRequest + ttl
+
 export const KEEP_BEFORE = 5 * 60_000 // send a keepalive when the cache has this long left
 export const KEEP_FOR = 4 * 60 * 60_000 // and stop keeping it warm once the wait is this old
 
@@ -176,10 +194,10 @@ export const KEEP_FOR = 4 * 60 * 60_000 // and stop keeping it warm once the wai
 // monitors or subagents, or a peer's reply) and its cache is about to expire: once per cache
 // lifetime (lastRequest moves when the keepalive turn runs), and for KEEP_FOR at most, counted in
 // keepalives since the person's last prompt (a keepalive turn restarts the state's own `since`).
-export function keepaliveDue(l: Lanes, state: State, ttl: number, now: number): boolean {
+export function keepaliveDue(l: Lanes, state: State, ttl: number, now: number, cache?: Cache): boolean {
   if (state !== 'background' && state !== 'waiting') return false
   if (!l.lastRequest || (l.keepalive?.count ?? 0) >= Math.max(1, Math.floor(KEEP_FOR / ttl))) return false
-  const left = l.lastRequest + ttl - now
+  const left = expiry(l, ttl, cache) - now
   if (left <= 0 || left > Math.min(KEEP_BEFORE, ttl / 5)) return false
   // a warm cache does not make a hung shell finish: wait only on work that still moves
   const pieces = l.background.filter(b => b.type !== 'monitor').length + Object.keys(l.subagents ?? {}).length
@@ -196,13 +214,13 @@ export type Decision = 'keepalive' | 'handover' | 'cold'
 // What the cache policy does as an idle session's cache is about to expire: once per cache lifetime,
 // in the last KEEP_BEFORE. Keep warm what its own moving work will use again soon; have a big
 // context write a handover once (its turn also keeps the cache warm another hour); let the rest go cold.
-export function decide(l: Lanes, state: State, ttl: number, now: number, context: number, parked: boolean): Decision | undefined {
+export function decide(l: Lanes, state: State, ttl: number, now: number, context: number, parked: boolean, cache?: Cache): Decision | undefined {
   if (state === 'working' || state === 'blocked' || !l.lastRequest || l.policyAt === l.lastRequest) return undefined
-  const left = l.lastRequest + ttl - now
+  const left = expiry(l, ttl, cache) - now
   if (left <= 0 || left > Math.min(KEEP_BEFORE, ttl / 5)) return undefined
   l.policyAt = l.lastRequest
   if (parked) return 'cold'
-  if (keepaliveDue(l, state, ttl, now)) return 'keepalive'
+  if (keepaliveDue(l, state, ttl, now, cache)) return 'keepalive'
   return context >= HANDOVER_ABOVE && !l.handover ? 'handover' : 'cold'
 }
 
@@ -306,6 +324,7 @@ export type Meta = {
   session: string; cwd: string; branch: string
   tmux: { socket: string; pane: string } | null
   since: number; seq: number; cacheTtl: number
+  cache?: Cache // comb's reading of the prompt cache; absent when it had none (then cacheTtl is a guess)
   bashTimeout?: number // ms a Bash call runs before it is killed, when it asks for no timeout of its own
   // The session's own figures, absent when the engine would not say.
   startedAt?: number; context?: { tokens?: number; window: number }; cost?: number; version?: string; model?: string; address?: string

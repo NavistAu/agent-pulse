@@ -3,6 +3,7 @@ package record
 import (
 	"encoding/json"
 	"testing"
+	"time"
 )
 
 func value(t *testing.T, s string) any {
@@ -73,5 +74,28 @@ func TestDecodeSkipsOnlyTheRecordItCannotRead(t *testing.T) {
 	recs, bad, err := Decode(v, "/tmp/tmux-501/default")
 	if err != nil || bad != 1 || len(recs) != 1 || recs[0].Session != "good" {
 		t.Fatalf("got %+v %v", recs, err)
+	}
+}
+
+func TestCacheLeft(t *testing.T) {
+	now := time.UnixMilli(1_000_000)
+	left := func(r Record) (time.Duration, bool) { return r.CacheLeft(now) }
+	// comb's reading wins over the estimate from the last request
+	if d, ok := left(Record{CacheTTL: 300_000, LastRequest: 1_000_000, Cache: &Cache{ExpiresAt: 1_000_000 + 53*60_000, TTL: 3_600_000}}); !ok || d != 53*time.Minute {
+		t.Fatal("from expiresAt", d, ok)
+	}
+	// null expires_at is cold, and an expiry in the past is cold too
+	if d, ok := left(Record{CacheTTL: 300_000, LastRequest: 1_000_000, Cache: &Cache{}}); !ok || d != 0 {
+		t.Fatal("cold", d, ok)
+	}
+	if d, ok := left(Record{Cache: &Cache{ExpiresAt: 900_000}}); !ok || d > 0 {
+		t.Fatal("past", d, ok)
+	}
+	// no reading from comb: the estimate; none of that either: unknown
+	if d, ok := left(Record{CacheTTL: 300_000, LastRequest: 1_000_000 - 60_000}); !ok || d != 4*time.Minute {
+		t.Fatal("fallback", d, ok)
+	}
+	if _, ok := left(Record{}); ok {
+		t.Fatal("unknown")
 	}
 }

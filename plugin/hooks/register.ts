@@ -3,9 +3,9 @@
 import type { EngineInterface, ProcessRunInit, Register, Timer } from 'claude-code'
 
 import {
-  bell, callEnd, callStart, DEBOUNCE, decide, derive, elicitation, elicitationDone, empty, failure, keepaliveDue, keepaliveSent, MAIN, permissionAsked,
+  bell, callEnd, callStart, DEBOUNCE, decide, derive, elicitation, elicitationDone, empty, failure, keepaliveDue, keepaliveSent, MAIN, parseCache, permissionAsked,
   permissionDenied, personPrompted, syncSubagents, syncShells, hungWork, record, ring, waitOn, step, stop, subagentStart, subagentStop, task, turnEnd, turnStart,
-  type Lanes, type State,
+  type Cache, type Lanes, type State,
 } from './lanes'
 import { JUDGE_TIMEOUT, JUDGE_URL, judgeBody, judged, MAY_NEED, wouldAsk } from './judge'
 
@@ -15,8 +15,9 @@ const GENERATION = { plugin: 'pulse', key: 'generation' } as const
 const HEARTBEAT = 5000
 const TTL = '15s' // comb drops a session that stops renewing within ~2× this
 // The prompt cache's lifetime, as the engine picks it: an hour when ENABLE_PROMPT_CACHING_1H is set
-// and FORCE_PROMPT_CACHING_5M is not. shortcut: reads the switches, not the engine's choice, which
-// no event reports outside a model switch; read it from there if the engine ever exposes it.
+// and FORCE_PROMPT_CACHING_5M is not. Only the fallback, for when comb has no reading of the cache
+// (comb's `claude_statusline.<sid>.prompt_cache` is the truth). shortcut: reads the switches, not
+// the engine's choice; drop this once comb's reading is always there.
 async function cacheTtl($: EngineInterface) {
   const on = (v?: string) => !!v && v !== '0' && v !== 'false'
   return on(await $.env.get('ENABLE_PROMPT_CACHING_1H')) && !on(await $.env.get('FORCE_PROMPT_CACHING_5M'))
@@ -33,6 +34,7 @@ let counter = 0
 let tty: string | undefined
 let branch: string | undefined
 let heartbeat: Timer | undefined
+let lastCache: Cache | undefined // comb's reading at the last heartbeat; this one's record carries it
 let version: string | undefined
 // Which load of this mod this is. A reload starts a new one, but the old one's heartbeat timer keeps
 // firing: each publish checks it is still the newest load, else stops, so two never take turns.
@@ -221,7 +223,7 @@ async function publishOnce($: EngineInterface) {
   const rings = b === 'critical' || (b === 'normal' && !await parked($))
   if (rings) L.rang = { at: now, critical: b === 'critical' } // in this record, so the sidebar can say who rang
   const rec = record(L, {
-    session, cwd, branch, tmux: await paneInfo($), since, seq, cacheTtl: await cacheTtl($), bashTimeout: Number(await $.env.get('BASH_DEFAULT_TIMEOUT_MS')) || 120_000,
+    session, cwd, branch, tmux: await paneInfo($), since, seq, cacheTtl: lastCache?.ttl ?? await cacheTtl($), ...(lastCache ? { cache: lastCache } : {}), bashTimeout: Number(await $.env.get('BASH_DEFAULT_TIMEOUT_MS')) || 120_000,
     ...(usage ? { startedAt: usage.startedAt, context: usage.context, ...(usage.cost ? { cost: usage.cost.usd } : {}) } : {}),
     ...(version ? { version } : {}), ...(model ? { model } : {}), ...(address ? { address } : {}),
   }, now)
@@ -229,12 +231,17 @@ async function publishOnce($: EngineInterface) {
   published = { state, since, seq, ...(reason === undefined ? {} : { toast: reason }) }
   await $.state.set(LANES, L)
   await $.state.set(PUBLISHED, published)
-  const put = await run($, ['comb', 'put', '--global', key(session), JSON.stringify(rec), '--ttl', TTL])
+  // One spawn: put the record, then read comb's reading of the cache (scanline's statusline put). That
+  // reading drives this heartbeat's decisions and goes into the next record. `null` (none yet), no
+  // answer or a failed put print nothing usable: no reading, so the estimate.
+  const put = await run($, ['comb', 'io', '--global', '--ttl', TTL, key(session), `claude_statusline.${session}.prompt_cache`, '-f', 'json'], { stdin: JSON.stringify(rec) })
+  const cache = ok(put) ? parseCache(put!.stdout) : undefined
+  lastCache = cache
   // A failed put (exit 2: daemon unreachable, or it refused the data) still rings below; the next heartbeat retries.
-  if (!ok(put)) $.ui.log(`pulse: comb put failed: ${put?.stderr.trim() ?? 'did not run'}`, { to: 'debug' })
+  if (!ok(put)) $.ui.log(`pulse: comb io failed: ${put?.stderr.trim() ?? 'did not run'}`, { to: 'debug' })
   if (rings) await ringBell($).catch(() => {})
   if (reason !== toasted) await setToast($, reason)
-  const decision = decide(L, state, rec.cacheTtl, now, usage?.context.tokens ?? 0, await parked($))
+  const decision = decide(L, state, cache?.ttl ?? rec.cacheTtl, now, usage?.context.tokens ?? 0, await parked($), cache)
   if (decision) {
     await $.state.set(LANES, L)
     void logPolicy($, { kind: 'decide', decision, state, context: usage?.context.tokens ?? 0, lastRequest: L.lastRequest }).catch(() => {})
@@ -244,7 +251,7 @@ async function publishOnce($: EngineInterface) {
       void $.prompt.submit({ text: HANDOVER }).catch(() => {})
     }
   }
-  if (keepaliveDue(L, state, rec.cacheTtl, now) && await $.env.get('PULSE_KEEPALIVE') !== '0' && !await parked($)) {
+  if (keepaliveDue(L, state, cache?.ttl ?? rec.cacheTtl, now, cache) && await $.env.get('PULSE_KEEPALIVE') !== '0' && !await parked($)) {
     keepaliveSent(L, now)
     await $.state.set(LANES, L)
     void $.prompt.submit({ text: KEEPALIVE }).catch(() => {})

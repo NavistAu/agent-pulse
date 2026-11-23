@@ -161,11 +161,14 @@ func Name(r Row) string {
 }
 
 // cacheLeft is how long the prompt cache has before it expires; false when it has no reading.
-func cacheLeft(rec record.Record, now time.Time) (time.Duration, bool) {
-	if rec.LastRequest == 0 || rec.CacheTTL == 0 {
-		return 0, false
+func cacheLeft(rec record.Record, now time.Time) (time.Duration, bool) { return rec.CacheLeft(now) }
+
+// cacheFrac is the share of the cache's lifetime still left; 0 when it is cold or its lifetime unknown.
+func cacheFrac(rec record.Record, left time.Duration) float64 {
+	if rec.CacheTTL == 0 {
+		return 0
 	}
-	return time.Duration(rec.CacheTTL)*time.Millisecond - age(rec.LastRequest, now), true
+	return float64(max(left, 0)) / float64(time.Duration(rec.CacheTTL)*time.Millisecond)
 }
 
 // Status is what a session is doing, as the person needs to know it.
@@ -515,8 +518,7 @@ func Inspect(r Row, seen map[string]Seen, now time.Time, newest string, burn []f
 		if left > 0 {
 			v = text.Render(clock(left) + " left")
 		}
-		frac := float64(max(left, 0)) / float64(time.Duration(rec.CacheTTL)*time.Millisecond)
-		out = append(out, label("cache")+meter(frac, 10, amber)+" "+v)
+		out = append(out, label("cache")+meter(cacheFrac(rec, left), 10, amber)+" "+v)
 	}
 	if c := rec.Context; c != nil && c.Window > 0 {
 		f := float64(c.Tokens) / float64(c.Window)

@@ -8,6 +8,7 @@ import { tmuxConf } from './register'
 function stubEngine(on: On, env: Record<string, string> = {}, now = 1000) {
   const runs: string[][] = []
   const timeouts: [string, number | undefined][] = []
+  const ioInputs: string[] = [] // the record on stdin of each comb io
   const files: Record<string, string> = {}
   const writes: string[] = []
   const clock = mock.clock(on, { now })
@@ -18,7 +19,8 @@ function stubEngine(on: On, env: Record<string, string> = {}, now = 1000) {
     permission: {} as Record<string, unknown>, // what the hooks beneath answer a PermissionRequest
     elicit: {} as Record<string, unknown>,
     comb: undefined as (() => Promise<void>) | undefined, // runs before each comb call; may hold or throw
-    paneOptions: '|', // the pane's "@pulse_idle|@precollapse_h"
+    prompt_cache: undefined as string | undefined, // what comb prints for the session's statusline prompt_cache; none: nothing
+    paneOptions: '|',// the pane's "@pulse_idle|@precollapse_h"
     mtimes: {} as Record<string, number>, // fs.list mtimeMs by path
     context: undefined as readonly string[] | undefined, // what the last prompt carried to the model
     prompts: [] as string[], // every prompt submitted, the mod's own included
@@ -44,13 +46,15 @@ function stubEngine(on: On, env: Record<string, string> = {}, now = 1000) {
   on('process.run', async ($, e) => {
     runs.push([...e.argv])
     timeouts.push([e.argv[0]!, e.init?.timeoutMs])
+    if (e.argv[1] === 'io') ioInputs.push(e.init?.stdin ?? '')
     if (e.argv[0] === 'comb' && s.comb) await s.comb()
     const stdout = e.argv.includes('#{@pulse_idle}|#{@precollapse_h}') ? s.paneOptions + '\n'
+      : e.argv[0] === 'comb' && e.argv[1] === 'io' ? s.prompt_cache ?? ''
       : e.argv[0] === 'tmux' ? '/dev/ttys009\n' : e.argv[0] === 'git' ? 'main\n' : ''
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
-  const puts = () => runs.filter(a => a[0] === 'comb' && a[1] === 'put')
-  const last = () => JSON.parse(puts().filter(a => a[4] !== 'null').at(-1)![4]!)
+  const puts = () => runs.filter(a => a[0] === 'comb' && a[1] === 'io')
+  const last = () => JSON.parse(ioInputs.at(-1)!)
   const hold = () => { let release!: () => void; held = new Promise(r => { release = r }); return release }
   // Hooks publish without waiting; a look first lets the queue run.
   const look = async () => { await clock.settle(); return last() }
@@ -72,8 +76,7 @@ test('a plain answer ends awaiting and rings the normal bell', async ($, on) => 
   await $.classic.Stop({ stop_hook_active: false, background_tasks: [], session_crons: [] })
   await $.turn.complete(done('t1'))
   expect((await s.look())).toMatchObject({ state: 'awaiting', session: 's1', title: 'hi', tmux: { socket: '/tmp/tmux-501/default', pane: '%3' } })
-  expect(s.puts().at(-1)!.slice(0, 4)).toEqual(['comb', 'put', '--global', 'pulse.sessions.s1'])
-  expect(s.puts().at(-1)!.slice(5)).toEqual(['--ttl', '15s'])
+  expect(s.puts().at(-1)).toEqual(['comb', 'io', '--global', '--ttl', '15s', 'pulse.sessions.s1', 'claude_statusline.s1.prompt_cache', '-f', 'json'])
   expect(s.files['/dev/ttys009']).toBe('\x07')
   expect(s.last().rang).toEqual({ at: expect.any(Number), critical: false }) // the record that rang says so
 })
@@ -317,7 +320,7 @@ test('/clear: nothing rewrites the old node, and the next publish uses the new i
   s.session = 's2'
   await $.turn.start(turn('t1'))
   await s.clock.settle()
-  expect(s.puts().at(-1)!.slice(0, 4)).toEqual(['comb', 'put', '--global', 'pulse.sessions.s2'])
+  expect(s.puts().at(-1)![5]).toBe('pulse.sessions.s2')
 })
 
 test('an exit stops the heartbeat', async ($, on) => {
@@ -565,4 +568,35 @@ test('a subagent cannot ring or wait on the person', async ($, on) => {
   expect((await s.look()).state).not.toBe('blocked')
   await $.tool.call({ tool: 'mcp__pulse__ring', reason: 'code expires' } as never)
   expect((await s.look()).state).toBe('blocked')
+})
+
+test('the cache comes from comb: read by the heartbeat\'s one comb io, in the next record', async ($, on) => {
+  const s = stubEngine(on)
+  s.prompt_cache = JSON.stringify({ warm: true, ttl: '1h', expires_at: 4000 })
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  expect((await s.look()).cache).toBeUndefined() // one heartbeat behind: the first record is put before the first reading
+  await s.clock.advance(5000)
+  const r = await s.look()
+  expect(r.cache).toEqual({ expiresAt: 4_000_000, ttl: 3_600_000, warm: true })
+  expect(r.cacheTtl).toBe(3_600_000)
+})
+
+test('a cold cache in comb (expires_at null) is cold in the record', async ($, on) => {
+  const s = stubEngine(on)
+  s.prompt_cache = JSON.stringify({ warm: false, ttl: '5m', expires_at: null })
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await s.look()
+  await s.clock.advance(5000)
+  expect((await s.look()).cache).toEqual({ expiresAt: null, ttl: 300_000, warm: false })
+})
+
+test('with nothing in comb the record has no cache and the lifetime is the env guess', async ($, on) => {
+  const s = stubEngine(on, { ENABLE_PROMPT_CACHING_1H: '1' })
+  s.prompt_cache = 'null'
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await s.look()
+  await s.clock.advance(5000)
+  const r = await s.look()
+  expect(r.cache).toBeUndefined()
+  expect(r.cacheTtl).toBe(3_600_000)
 })

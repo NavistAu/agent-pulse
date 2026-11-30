@@ -17,9 +17,11 @@ type Pane struct {
 	Active, WindowActive               bool
 	Parked, Collapsed                  bool
 	Layout                             string // its window's window_layout, to rebuild it
+	Cwd, Start                         string // its folder and the command it was started with
+	Sidebar                            bool   // it carries the pulse sidebar (@pulse_sidebar)
 }
 
-const format = "#{pane_id}\t#{session_name}\t#{window_index}\t#{window_name}\t#{pane_index}\t#{pane_active}\t#{window_active}\t#{@tb_name}\t#{@pane_tag}\t#{@pulse_idle}\t#{@precollapse_h}\t#{window_layout}"
+const format = "#{pane_id}\t#{session_name}\t#{window_index}\t#{window_name}\t#{pane_index}\t#{pane_active}\t#{window_active}\t#{@tb_name}\t#{@pane_tag}\t#{@pulse_idle}\t#{@precollapse_h}\t#{window_layout}\t#{pane_current_path}\t#{pane_start_command}\t#{@pulse_sidebar}"
 
 func parsePanes(out string) map[string]Pane {
 	panes := map[string]Pane{}
@@ -28,12 +30,12 @@ func parsePanes(out string) map[string]Pane {
 		if len(f) < 9 {
 			continue
 		}
-		f = append(f, "", "", "") // a format older than the last three fields
+		f = append(f, "", "", "", "", "", "") // a format older than the last fields
 		w, _ := strconv.Atoi(f[2])
 		i, _ := strconv.Atoi(f[4])
 		panes[f[0]] = Pane{ID: f[0], Session: f[1], Window: w, WindowName: f[3], Index: i,
 			Active: f[5] == "1", WindowActive: f[6] == "1", Name: f[7], Tag: f[8], Parked: f[9] == "1", Collapsed: f[10] != "",
-			Layout: f[11]}
+			Layout: f[11], Cwd: f[12], Start: f[13], Sidebar: f[14] == "1"}
 	}
 	return panes
 }

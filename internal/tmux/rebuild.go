@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// Rebuild is one window to bring back: where it was, its layout, and a command per pane.
+// Rebuild is one window to bring back: where it was, its layout, and its panes in index order.
 type Rebuild struct {
 	Session, WindowName string
 	Window              int
@@ -13,15 +13,21 @@ type Rebuild struct {
 	Panes               []RebuildPane
 }
 
-type RebuildPane struct{ Cwd, Command string }
+// RebuildPane is one pane: a Claude agent to resume, the pulse sidebar, or (no Command) a shell.
+type RebuildPane struct {
+	Cwd, Command string
+	Sidebar      bool
+}
+
+func (p RebuildPane) agent() bool { return p.Command != "" && !p.Sidebar }
 
 // runner is how Resume talks to tmux; a test swaps it.
 var runner = run
 
 // Resume brings a window back. Its tmux session is made if missing; the window is made at its old
-// index (or the next free one), or, if a window of that index and name is still there, its panes
-// are split into it. Each new pane runs its command in its folder through the pane's shell, so the
-// shell stays when the command ends. Returns the new pane ids.
+// index (or the next free one) with every pane, or, if a window of that index and name is still
+// there, only its agents are split into it. Each new pane runs its command in its folder through
+// the pane's shell, so the shell stays when the command ends. Returns the new pane ids.
 func Resume(socket string, w Rebuild) ([]string, error) {
 	if len(w.Panes) == 0 {
 		return nil, nil
@@ -62,23 +68,41 @@ func Resume(socket string, w Rebuild) ([]string, error) {
 		}
 	}
 	var ids []string
+	var made []RebuildPane // the pane each id runs
 	rest := w.Panes
 	if fresh {
-		ids, rest = []string{first}, w.Panes[1:]
+		ids, made, rest = []string{first}, []RebuildPane{w.Panes[0]}, w.Panes[1:]
 	}
 	for _, p := range rest {
-		id, err := tmuxCmd("split-window", "-d", "-t", first, "-c", p.Cwd, "-P", "-F", "#{pane_id}")
+		if !fresh && !p.agent() { // the window is still there with its own shells and sidebar
+			continue
+		}
+		// split the newest pane: tmux numbers a split right after its target, so panes keep their order
+		at := first
+		if len(ids) > 0 {
+			at = ids[len(ids)-1]
+		}
+		id, err := tmuxCmd("split-window", "-d", "-t", at, "-c", p.Cwd, "-P", "-F", "#{pane_id}")
 		if err != nil {
 			return ids, fmt.Errorf("split for %s: %w", p.Cwd, err)
 		}
-		ids = append(ids, id)
+		ids, made = append(ids, id), append(made, p)
+		if fresh {
+			_, _ = tmuxCmd("select-layout", "-t", first, "tiled") // room for the next split
+		}
 	}
 	if fresh && w.Layout != "" {
 		_, _ = tmuxCmd("select-layout", "-t", first, w.Layout) // a layout for another pane count fails: keep tmux's
 	}
 	for i, id := range ids {
-		c := w.Panes[len(w.Panes)-len(ids)+i].Command
-		if _, err := tmuxCmd("send-keys", "-t", id, "-l", c); err != nil {
+		p := made[i]
+		if p.Sidebar {
+			_, _ = tmuxCmd("set-option", "-p", "-t", id, "@pulse_sidebar", "1")
+		}
+		if p.Command == "" {
+			continue
+		}
+		if _, err := tmuxCmd("send-keys", "-t", id, "-l", p.Command); err != nil {
 			return ids, err
 		}
 		if _, err := tmuxCmd("send-keys", "-t", id, "Enter"); err != nil {

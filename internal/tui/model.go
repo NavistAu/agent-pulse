@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -54,10 +55,11 @@ type model struct {
 	note   string
 	noteAt time.Time
 
-	memPath    string         // where memory lives; "" keeps none (tests)
-	mem        memory.Memory  // as last read and noted
-	remembered []memory.Agent // agents in memory with no live session
-	restore    bool           // pulse restore: open on the remembered section
+	memPath    string                  // where memory lives; "" keeps none (tests)
+	mem        memory.Memory           // as last read and noted
+	remembered []memory.Agent          // agents in memory with no live session
+	about      map[string]memory.About // what each remembered agent was about, read once from its transcript
+	restore    bool                    // pulse restore: open on the remembered section
 }
 
 const (
@@ -68,7 +70,7 @@ const (
 
 func newModel(socket string) *model {
 	return &model{socket: socket, status: "connecting", seen: map[string]Seen{}, ghosts: map[string]Row{},
-		costs: map[string][]sample{}, been: map[string]time.Time{}, now: time.Now(), w: 40, h: 40}
+		costs: map[string][]sample{}, been: map[string]time.Time{}, about: map[string]memory.About{}, now: time.Now(), w: 40, h: 40}
 }
 
 func tick() tea.Cmd { return tea.Tick(refresh, func(t time.Time) tea.Msg { return tickMsg(t) }) }
@@ -122,16 +124,38 @@ func (m *model) remember(note bool) {
 	}
 	m.mem = memory.Load(m.memPath)
 	if note {
-		memory.Note(m.mem, m.recs, m.panes, m.now)
+		memory.Note(m.mem, m.recs, m.panes, memory.Exited(m.exitedDir(), m.now), m.now)
 		_ = memory.Save(m.memPath, m.mem) // shortcut: a failed save waits for the next record
 	}
-	m.remembered = memory.Remembered(m.mem, m.recs, m.panes)
+	m.remembered = memory.Remembered(m.mem, m.recs)
+	for _, a := range m.remembered {
+		if _, ok := m.about[a.Session]; !ok {
+			m.about[a.Session] = memory.Describe(a.Session)
+		}
+	}
 	if m.restore && len(m.remembered) > 0 {
-		m.sel, m.restore = memSel+m.remembered[0].Session, false
+		m.sel, m.restore = memWin+winKey(m.remembered[0]), false
 	}
 }
 
+// exitedDir is where the mod marks sessions ended on purpose: beside memory.
+func (m *model) exitedDir() string { return filepath.Join(filepath.Dir(m.memPath), "exited") }
+
+// selectedWin is the remembered window whose heading is selected.
+func (m *model) selectedWin() ([]memory.Agent, bool) {
+	for _, win := range byWindow(m.remembered) {
+		if memWin+winKey(win[0]) == m.sel {
+			return win, true
+		}
+	}
+	return nil, false
+}
+
+// selectedMem is the selected remembered agent; on a window's heading, its first agent.
 func (m *model) selectedMem() (memory.Agent, bool) {
+	if win, ok := m.selectedWin(); ok {
+		return win[0], true
+	}
 	for _, a := range m.remembered {
 		if memSel+a.Session == m.sel {
 			return a, true
@@ -140,36 +164,43 @@ func (m *model) selectedMem() (memory.Agent, bool) {
 	return memory.Agent{}, false
 }
 
-// order is every selectable id, live sessions then remembered agents, as drawn.
+// order is every selectable id, live sessions then remembered windows and their agents, as drawn.
 func (m *model) order() []string {
 	var ids []string
 	for _, r := range m.rows() {
 		ids = append(ids, r.Rec.Session)
 	}
-	for _, a := range m.remembered {
-		ids = append(ids, memSel+a.Session)
+	for _, win := range byWindow(m.remembered) {
+		ids = append(ids, memWin+winKey(win[0]))
+		for _, a := range win {
+			ids = append(ids, memSel+a.Session)
+		}
 	}
 	return ids
 }
 
-// act resumes or forgets the remembered agents at a level around the selection.
+// act resumes or forgets the remembered agents at a level around the selection; on a window's
+// heading, an agent's key acts on the window.
 func (m *model) act(resume bool, level string) tea.Cmd {
 	sel, ok := m.selectedMem()
 	if !ok && level != "all" {
 		m.say("select a remembered agent")
 		return nil
 	}
+	if _, win := m.selectedWin(); win && level == "agent" {
+		level = "window"
+	}
 	as := scope(m.remembered, sel, level)
 	if len(as) == 0 {
 		return nil
 	}
 	m.mem = memory.Load(m.memPath)
-	ws := rebuilds(as, m.mem.Layouts)
+	ws := rebuilds(as, m.remembered, m.mem)
 	for _, a := range as {
 		delete(m.mem.Agents, a.Session) // resumed, each comes back live and is noted again
 	}
 	_ = memory.Save(m.memPath, m.mem)
-	m.remembered = memory.Remembered(m.mem, m.recs, m.panes)
+	m.remembered = memory.Remembered(m.mem, m.recs)
 	m.sel = m.home()
 	if !resume {
 		m.say(fmt.Sprintf("forgot %d", len(as)))
@@ -199,17 +230,41 @@ func (m *model) follow() {
 			m.been[r.Rec.Session] = m.now
 		}
 	}
-	if h := m.home(); h != m.focus || m.sel == "" {
-		m.focus, m.sel = h, h
+	// Only a move to a Claude pane moves the selection: focusing the sidebar itself (or a shell)
+	// leaves it where it was.
+	if cur := m.current(); cur != m.focus {
+		m.focus = cur
+		if cur != "" {
+			m.sel = cur
+		}
+	}
+	if m.sel == "" {
+		m.sel = m.home()
 	}
 }
 
-// home is the session the sidebar opens on: the one in the person's current pane, else the first.
-func (m *model) home() string {
-	rows := m.rows()
-	for _, r := range rows {
+// current is the session in the person's current pane; "" when that pane runs none.
+func (m *model) current() string {
+	for _, r := range Rows(m.recs, m.panes) {
 		if r.Pane.Active && r.Pane.WindowActive {
 			return r.Rec.Session
+		}
+	}
+	return ""
+}
+
+// home is the session the sidebar opens on: the one in the person's current pane, else the first
+// in the sidebar's own window, else the first.
+func (m *model) home() string {
+	if cur := m.current(); cur != "" {
+		return cur
+	}
+	rows := m.rows()
+	if own, ok := m.panes[m.pane]; ok {
+		for _, r := range rows {
+			if r.Pane.Session == own.Session && r.Pane.Window == own.Window {
+				return r.Rec.Session
+			}
 		}
 	}
 	if len(rows) > 0 {
@@ -368,6 +423,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case noteMsg:
 		m.say(string(msg))
 	case tea.MouseClickMsg:
+		if own, ok := m.panes[m.pane]; ok && !(own.Active && own.WindowActive) {
+			break // the click that focused the sidebar (tmux passes it on): it selects nothing
+		}
 		y := msg.Mouse().Y - m.listAt + m.offset
 		if y >= 0 && y < len(m.lines) && m.lines[y].Session != "" {
 			m.sel = m.lines[y].Session
@@ -448,7 +506,7 @@ func (m *model) Render() string {
 	if len(rows) == 0 {
 		m.lines = []Line{{Text: dim.Render(" no Claude sessions on this tmux server")}}
 	}
-	m.lines = append(m.lines, rememberedLines(m.remembered, m.sel, m.now, w)...)
+	m.lines = append(m.lines, rememberedLines(m.remembered, m.about, m.sel, m.now, w)...)
 	first, last := -1, -1
 	for i, l := range m.lines {
 		if l.Session == m.sel {
@@ -480,8 +538,10 @@ func (m *model) Render() string {
 	var insp []string
 	if r, ok := m.selected(); ok {
 		insp = Inspect(r, m.seen, m.now, m.newest(), m.burn(r.Rec.Session), w-1)
+	} else if win, ok := m.selectedWin(); ok {
+		insp = inspectWindow(win, m.about, w-1)
 	} else if a, ok := m.selectedMem(); ok {
-		insp = inspectRemembered(a, m.now, w-1)
+		insp = inspectRemembered(a, m.about[a.Session], m.now, w-1)
 	}
 	for i := range ih {
 		s := ""
@@ -495,7 +555,9 @@ func (m *model) Render() string {
 	}
 
 	foot := dim.Render(" ↑↓ select  ⏎ go  n needs you  i park  q quit")
-	if _, ok := m.selectedMem(); ok {
+	if _, ok := m.selectedWin(); ok {
+		foot = dim.Render(" ⏎/r resume window  ^R session  A all  x forget")
+	} else if _, ok := m.selectedMem(); ok {
 		foot = dim.Render(" ⏎/r resume  R window  ^R session  A all  x forget")
 	}
 	if m.note != "" {

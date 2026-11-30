@@ -68,6 +68,18 @@ const done = (turnId: string, reason: 'answer' | 'aborted' = 'answer') =>
 const toasts = (files: Record<string, string>) =>
   Object.entries(files).filter(([p]) => p.startsWith('/tmp/pulse-toast/pulse-3-')).map(([, t]) => t)
 
+test('a -p run or the SDK publishes nothing and rings nothing, though it sits in an agent\'s pane', async ($, on) => {
+  const s = stubEngine(on)
+  await $.session.start({ cwd: '/w', surface: null, isInteractive: false })
+  await $.turn.start(turn('t1'))
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: [], session_crons: [] })
+  await $.turn.complete(done('t1'))
+  await s.clock.advance(20_000) // no heartbeat either
+  expect(s.puts().length).toBe(0)
+  expect('/dev/ttys009' in s.files).toBe(false)
+  expect(toasts(s.files).length).toBe(0)
+})
+
 test('a plain answer ends awaiting and rings the normal bell', async ($, on) => {
   const s = stubEngine(on)
   await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })

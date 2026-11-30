@@ -12,6 +12,9 @@ import { JUDGE_TIMEOUT, JUDGE_URL, judgeBody, judged, MAY_NEED, wouldAsk } from 
 const LANES = { plugin: 'pulse', key: 'lanes' } as const
 const PUBLISHED = { plugin: 'pulse', key: 'published' } as const
 const GENERATION = { plugin: 'pulse', key: 'generation' } as const
+// A `-p` run or the SDK: no person at its prompt, and it often runs inside another agent's pane
+// (inheriting TMUX_PANE). It publishes nothing: no record, bells, toasts or prompts.
+const UNATTENDED = { plugin: 'pulse', key: 'unattended' } as const
 const HEARTBEAT = 5000
 const TTL = '15s' // comb drops a session that stops renewing within ~2× this
 // The prompt cache's lifetime, as the engine picks it: an hour when ENABLE_PROMPT_CACHING_1H is set
@@ -29,6 +32,7 @@ let L: Lanes = empty()
 let published: { state: State; since: number; seq: number; toast?: string } | undefined
 let ready: Promise<void> | undefined
 let ownTurn = false // the main turn pulse itself prompted (keepalive, handover): its answer is no ask
+let unattended = false
 const ended = new Set<string>() // sessions whose node session.end removed: never published again
 let counter = 0
 let tty: string | undefined
@@ -49,6 +53,7 @@ const run = ($: EngineInterface, argv: string[], init?: ProcessRunInit) =>
 async function load($: EngineInterface) {
   L = (await $.state.get(LANES)).value ?? empty()
   published = (await $.state.get(PUBLISHED)).value ?? undefined
+  unattended = (await $.state.get(UNATTENDED)).value === true // a reload keeps it
   // A blocker saved still inside its debounce lost its timer with the reload.
   const now = await $.clock.now()
   for (const c of Object.values(L.blocked)) if (c.visibleAt > now) $.clock.after(c.visibleAt - now + 50, () => void publish($))
@@ -199,6 +204,7 @@ function publish($: EngineInterface): Promise<void> {
 
 async function publishOnce($: EngineInterface) {
   await loadOnce($)
+  if (unattended) return
   if (generation && ((await $.state.get(GENERATION)).value ?? 0) !== generation) {
     heartbeat?.cancel()
     heartbeat = undefined
@@ -379,6 +385,9 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const r = await next(e)
     await loadOnce($)
+    unattended = !e.isInteractive
+    await $.state.set(UNATTENDED, unattended)
+    if (unattended) return r
     generation = ((await $.state.get(GENERATION)).value ?? 0) + 1
     await $.state.set(GENERATION, generation)
     await $.tool.register(RING_TOOL)

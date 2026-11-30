@@ -38,7 +38,7 @@ sets `status-interval 1` (spinners) and binds `prefix C-p` to the popup.
 - Tab: one session's lanes (`⠋ ◐ ⣾2`, `! ◐`, `◆ 4m`, `☾12m`), or with several sessions in a
   window, counts per state, most urgent first (`!1 ◆2 ⠋`).
 - Popup (`pulse tui`): every session grouped by tmux session and window, with its lanes, timers and
-  prompt-cache age. `enter` jumps to the pane.
+  prompt-cache age. A click or the arrows select; `enter` or `space` jumps to the pane.
 - Parking: `M-i` (or `i` in the sidebar) marks a pane's agent idle on purpose (`@pulse_idle`). A
   parked agent, or one whose pane is collapsed (`@precollapse_h`, `M-m`), is drawn faint, needs
   nothing, gets no done bell and no keepalive; it still rings when it asks or fails.
@@ -48,11 +48,14 @@ sets `status-interval 1` (spinners) and binds `prefix C-p` to the popup.
   after the cache has gone cold, `f` replaces the pane with a fresh session that reads the handover.
   That is cheaper than a cold return, and `claude --resume <id>` still opens the old session.
   `PULSE_HANDOVER=0` turns it off.
-- Restore: the sidebars remember every agent's tmux session, window, pane, folder and the window's
-  layout (`~/.local/state/pulse/memory.json`, kept 7 days). An agent whose session is gone, from a
-  crash, a reboot or a plain exit, shows under **remembered**. On one: `enter`/`r` resumes it
-  (`claude --resume` in a pane rebuilt where it was), `R` its whole window, `^R` its tmux session,
-  `A` everything; `x`, `X`, `^X` forget the same. Nothing restores by itself. After a reboot,
+- Restore: the sidebars remember every agent's tmux session, window, pane, folder and branch, and
+  each such window's layout and every pane in it (`~/.local/state/pulse/memory.json`, kept 7 days).
+  An agent whose session is gone from a crash or a reboot shows under **remembered**, grouped by the
+  window it was in, with its name, Claude Code's title for the session and your last prompt. One you
+  ended on purpose (`/exit`, `/clear`, a resume, logout) is forgotten. On a window's heading,
+  `enter`/`r` rebuilds the window as it was: every pane, shells and sidebar too, under its layout. On
+  an agent: `enter`/`r` resumes it (`claude --resume` where it was), `R` its whole window, `^R` its
+  tmux session, `A` everything; `x`, `X`, `^X` forget the same. Nothing restores by itself. After a reboot,
   `pulse restore` in a fresh tmux opens straight on the remembered agents.
 - Awake: `pulse awake on` keeps a closed-lid laptop working on battery while agents run
   (`pmset -b disablesleep 1`); a detached watcher turns it off and sleeps the machine at 20%

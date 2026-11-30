@@ -423,13 +423,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case noteMsg:
 		m.say(string(msg))
 	case tea.MouseClickMsg:
-		if own, ok := m.panes[m.pane]; ok && !(own.Active && own.WindowActive) {
-			break // the click that focused the sidebar (tmux passes it on): it selects nothing
-		}
 		y := msg.Mouse().Y - m.listAt + m.offset
 		if y >= 0 && y < len(m.lines) && m.lines[y].Session != "" {
-			m.sel = m.lines[y].Session
-			return m, m.goTo()
+			m.sel = m.lines[y].Session // a click selects; enter or space goes there
 		}
 	case tea.KeyPressMsg:
 		k := msg.String()
@@ -442,7 +438,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.move(1)
 		case "n", "tab":
 			m.next()
-		case "enter":
+		case "enter", "space":
 			if _, ok := m.selectedMem(); ok {
 				return m, m.act(true, "agent")
 			}
@@ -554,7 +550,7 @@ func (m *model) Render() string {
 		out = append(out, fit(s, w))
 	}
 
-	foot := dim.Render(" ↑↓ select  ⏎ go  n needs you  i park  q quit")
+	foot := dim.Render(" ↑↓ select  ⏎␣ go  n needs you  i park  q quit")
 	if _, ok := m.selectedWin(); ok {
 		foot = dim.Render(" ⏎/r resume window  ^R session  A all  x forget")
 	} else if _, ok := m.selectedMem(); ok {
@@ -567,7 +563,7 @@ func (m *model) Render() string {
 	return strings.Join(out, "\n")
 }
 
-// Run shows the sidebar until q. Enter or a click moves this client to the session's pane; as a
+// Run shows the sidebar until q. A click selects; enter or space moves this client to the session's pane; as a
 // popup it then quits.
 func Run(popup bool, width int, restore bool) error {
 	m := newModel(record.Socket(os.Getenv("TMUX")))

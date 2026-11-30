@@ -335,6 +335,15 @@ test('an exit stops the heartbeat', async ($, on) => {
   expect(s.puts().length).toBe(n)
 })
 
+test('an exit on purpose marks the session for the sidebar to forget; a signal does not', async ($, on) => {
+  const s = stubEngine(on)
+  await start($)
+  await $.session.end({ reason: 'prompt_input_exit', sessionId: 's1', resume: { id: 's1' } })
+  expect(s.files['/h/.local/state/pulse/exited/s1']).toBe('')
+  await $.session.end({ reason: 'other', sessionId: 's2', resume: { id: 's2' } })
+  expect('/h/.local/state/pulse/exited/s2' in s.files).toBe(false)
+})
+
 test('saved lanes load before any hook publishes, and a pending blocker is re-armed', async ($, on) => {
   const s = stubEngine(on)
   on('state.get', (_$, e) => e.key === 'lanes'

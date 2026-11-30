@@ -166,6 +166,12 @@ async function judge($: EngineInterface, ask: { state: { message: string }; toke
   await change($, () => { if (L.judging === turn) L.mayNeed = p })
 }
 
+// `<state>/exited/<session>`, empty: the sidebar forgets a remembered session marked since it was last seen.
+async function markExited($: EngineInterface, session: string) {
+  const home = await $.env.get('HOME')
+  if (home) await $.fs.write(`${home}/.local/state/pulse/exited/${session}`, '')
+}
+
 async function writeTmuxConf($: EngineInterface) {
   const home = await $.env.get('HOME')
   if (!home) return
@@ -533,6 +539,9 @@ export const register: Register = on => {
     ended.add(e.sessionId)
     // After /clear or a resume the process goes on under a new id; otherwise nothing is left to publish.
     if (e.reason !== 'clear' && e.reason !== 'resume') { heartbeat?.cancel(); heartbeat = undefined }
+    // Ended on purpose (/exit, /clear, a resume, logout), not by a signal: the sidebar forgets it
+    // rather than offering it back like a crashed one.
+    if (e.reason !== 'other') await markExited($, e.sessionId).catch(() => {})
     await running
     await run($, ['comb', 'put', '--global', key(e.sessionId), 'null']) // removes the node and everything under it
     L = empty()

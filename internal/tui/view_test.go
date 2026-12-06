@@ -407,3 +407,65 @@ func TestAJudgedYesShowsAmberCheckNotDone(t *testing.T) {
 		t.Fatalf("no judgment still shows check: %+v", s)
 	}
 }
+
+func TestAgyIdleIsSeenVsUnseenNotCacheCold(t *testing.T) {
+	seen := map[string]Seen{"s": {Seq: 1, At: t0}}
+	// Brand-new agy session (no turns yet) is idle, without "cache cold".
+	fresh := row("awaiting", func(r *record.Record) {
+		r.Host = "agy"
+		r.CacheTTL = 0
+		r.LastRequest = 0
+		r.Since = ago(time.Minute)
+	})
+	if st := Classify(fresh, seen, t0); st.Word != "idle" || st.Needs || strings.Contains(st.Detail, "cache") {
+		t.Fatalf("fresh agy: got %+v", st)
+	}
+
+	// Finished turn, unseen even 20 minutes later -> still done (needs eyes).
+	unseen := row("awaiting", func(r *record.Record) {
+		r.Host = "agy"
+		r.CacheTTL = 0
+		r.LastRequest = ago(21 * time.Minute)
+		r.Since = ago(20 * time.Minute)
+	})
+	unseen.Been = t0.Add(-25 * time.Minute)
+	if st := Classify(unseen, seen, t0); st.Word != "done" || !st.Needs {
+		t.Fatalf("unseen agy: got %+v", st)
+	}
+
+	// Once visited after Since -> idle, no "cache cold".
+	unseen.Been = t0.Add(-10 * time.Minute)
+	if st := Classify(unseen, seen, t0); st.Word != "idle" || st.Needs || strings.Contains(st.Detail, "cache") {
+		t.Fatalf("seen agy: got %+v", st)
+	}
+}
+
+func TestAgyRenderingOmitsCacheBarAndShowsAlert(t *testing.T) {
+	seen := map[string]Seen{"s": {Seq: 1, At: t0}}
+	r := row("working", func(r *record.Record) {
+		r.Host = "agy"
+		r.CacheTTL = 0
+		r.Model = "Gemini 4 Neon (Medium)"
+		r.Context = &record.Context{Tokens: 250_000, Window: 1_000_000}
+	})
+	lines := List([]Row{r}, seen, t0, "s", 44)
+	joined := ansi.Strip(lines[2].Text) // line 2 of the agent card (after window heading + line 1)
+	if strings.Contains(joined, "cache") || !strings.Contains(joined, "25% ctx") {
+		t.Fatalf("agy line 2 should omit cache bar and show ctx: %q", joined)
+	}
+
+	r.Rec.CacheAlert = &record.CacheAlert{Kind: "thrash", Detail: "prefix thrashing (3 rapid turns <50% hit)"}
+	lines = List([]Row{r}, seen, t0, "s", 44)
+	joined = ansi.Strip(lines[2].Text)
+	if !strings.Contains(joined, "⚠ thrash") || !strings.Contains(joined, "25% ctx") {
+		t.Fatalf("agy line 2 with alert: %q", joined)
+	}
+
+	insp := ansi.Strip(strings.Join(Inspect(r, seen, t0, "2.1.99", nil, 80), "\n"))
+	if strings.Contains(insp, "· cc") || !strings.Contains(insp, "· agy") {
+		t.Fatalf("agy inspect model line should say agy, not cc:\n%s", insp)
+	}
+	if !strings.Contains(insp, "⚠ prefix thrashing") {
+		t.Fatalf("agy inspect missing cache alert:\n%s", insp)
+	}
+}

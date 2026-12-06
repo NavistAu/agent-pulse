@@ -219,12 +219,23 @@ func agentLines(r Row, last bool, bar, nameColour string, idle bool, seen map[st
 	second := in + "  "
 	if !ended {
 		mark := ""
-		if b := behind(rec.Version); b > 0 {
-			mark = amber.Render(fmt.Sprintf(" ↑%d", b))
+		if rec.Host != "agy" {
+			if b := behind(rec.Version); b > 0 {
+				mark = amber.Render(fmt.Sprintf(" ↑%d", b))
+			}
 		}
 		room := w - ansi.StringWidth(second) - ansi.StringWidth(mark)
-		half := room / 2
-		second += cacheBar(rec, st, now, half) + faint.Render("│") + ctxBar(rec, room-half-1) + mark
+		if rec.Host == "agy" {
+			if rec.CacheAlert != nil {
+				alert := amber.Render("⚠ "+rec.CacheAlert.Kind) + " "
+				second += alert + ctxBar(rec, max(0, room-ansi.StringWidth(alert)))
+			} else {
+				second += ctxBar(rec, room)
+			}
+		} else {
+			half := room / 2
+			second += cacheBar(rec, st, now, half) + faint.Render("│") + ctxBar(rec, room-half-1) + mark
+		}
 	}
 	room := w - ansi.StringWidth(in) - 2
 	msg, quiet := message(r, st, now, room)
@@ -430,13 +441,13 @@ func plural(k int) string {
 // toolGlyph stands for a tool on the message line, where its name would cost a word.
 func toolGlyph(tool string) string {
 	switch tool {
-	case "Bash":
+	case "Bash", "run_command":
 		return shellGlyph
-	case "Read", "Grep", "Glob":
+	case "Read", "Grep", "Glob", "read_file", "grep_search", "find_by_name", "list_dir":
 		return "\uf002" // nf-fa-search
-	case "Edit", "Write", "NotebookEdit":
+	case "Edit", "Write", "NotebookEdit", "edit_file", "write_file", "replace_file_content", "multi_replace_file_content", "write_to_file":
 		return "\uf040" // nf-fa-pencil
-	case "WebFetch", "WebSearch":
+	case "WebFetch", "WebSearch", "search_web", "read_url_content":
 		return "\uf0ac" // nf-fa-globe
 	}
 	return "\uf013" // nf-fa-cog

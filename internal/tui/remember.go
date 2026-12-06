@@ -180,7 +180,11 @@ func rebuilds(as, remembered []memory.Agent, mem memory.Memory) []tmux.Rebuild {
 		sort.Slice(win, func(i, j int) bool { return win[i].Pane < win[j].Pane })
 		b := tmux.Rebuild{Session: win[0].TmuxSess, Window: win[0].Window, WindowName: win[0].WindowName}
 		resume := func(a memory.Agent) tmux.RebuildPane {
-			return tmux.RebuildPane{Cwd: a.Cwd, Command: "claude --resume " + a.Session}
+			cmd := "claude --resume " + a.Session
+			if a.Host == "agy" {
+				cmd = "agy --resume " + a.Session
+			}
+			return tmux.RebuildPane{Cwd: a.Cwd, Command: cmd}
 		}
 		if slots := mem.Slots[k]; len(slots) > 0 && len(win) == count[k] {
 			at := map[string]memory.Agent{}

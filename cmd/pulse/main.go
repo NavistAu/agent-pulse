@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"pulse/internal/agy"
 	"pulse/internal/awake"
 	"pulse/internal/badge"
 	"pulse/internal/record"
@@ -19,7 +20,7 @@ import (
 	bc "github.com/NavistAu/beachcomber/sdks/go"
 )
 
-const usage = "usage: pulse tui [--popup | --sidebar WIDTH] | pulse restore | pulse awake on|off|status | pulse sidebar [--all] [--width N] | pulse colours | pulse park <pane id> | pulse tab <tmux socket> <pane id>..."
+const usage = "usage: pulse tui [--popup | --sidebar WIDTH] | pulse restore | pulse awake on|off|status | pulse sidebar [--all] [--width N] | pulse colours | pulse park <pane id> | pulse tab <tmux socket> <pane id>... | pulse agy-hook | pulse agy-heartbeat <session> <pid>"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -83,6 +84,14 @@ func main() {
 			fail(err)
 		}
 		fail(tmux.ToggleSidebar(socket(), fmt.Sprintf("%s tui --sidebar %d", exe, width), width, slices.Contains(os.Args[2:], "--all")))
+	case "agy-hook":
+		fail(agy.HandleHook(os.Stdin, os.Stdout))
+	case "agy-heartbeat":
+		if len(os.Args) < 4 {
+			fail(fmt.Errorf("agy-heartbeat needs <session> <pid>"))
+		}
+		pid, _ := strconv.Atoi(os.Args[3])
+		agy.RunHeartbeat(os.Args[2], pid)
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)

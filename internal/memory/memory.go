@@ -18,9 +18,10 @@ import (
 // Keep is how long an entry with no live session stays remembered before it is dropped by itself.
 const Keep = 7 * 24 * time.Hour
 
-// Agent is one Claude session as last seen in its pane.
+// Agent is one Claude or Antigravity session as last seen in its pane.
 type Agent struct {
-	Session    string `json:"session"` // Claude session id, for claude --resume
+	Session    string `json:"session"`        // session id, for claude/agy --resume
+	Host       string `json:"host,omitempty"` // "" or "claude" for Claude Code; "agy" for Antigravity CLI
 	TmuxSess   string `json:"tmuxSession"`
 	Window     int    `json:"window"`
 	WindowName string `json:"windowName"`
@@ -126,7 +127,7 @@ func Note(m Memory, recs []record.Record, panes map[string]tmux.Pane, exited map
 		}
 		k := WindowKey(p.Session, p.Window)
 		held[k+"."+itoa(p.Index)+" "+p.ID] = r.Session
-		m.Agents[r.Session] = Agent{Session: r.Session, TmuxSess: p.Session, Window: p.Window, WindowName: p.WindowName,
+		m.Agents[r.Session] = Agent{Session: r.Session, Host: r.Host, TmuxSess: p.Session, Window: p.Window, WindowName: p.WindowName,
 			Pane: p.Index, PaneID: p.ID, Cwd: r.Cwd, Branch: r.Branch, Name: name(p, r), Title: r.Title, State: r.State,
 			Model: r.Model, Parked: p.Parked, Seen: now.Truncate(time.Minute).UnixMilli()}
 		if p.Layout != "" {

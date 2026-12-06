@@ -94,3 +94,79 @@ func TestFocusingTheSidebarKeepsTheSelection(t *testing.T) {
 		t.Fatalf("stays on b, not window 1: %q", m.sel)
 	}
 }
+
+func TestForgettingRememberedKeepsSelectionInRememberedList(t *testing.T) {
+	m := newModel("s")
+	m.memPath = filepath.Join(t.TempDir(), "memory.json")
+	live := row("awaiting", func(r *record.Record) { r.Session = "live"; r.Tmux.Pane = "%9"; r.Cwd = "/w/live" }).Rec
+	a := row("awaiting", func(r *record.Record) { r.Session = "a"; r.Tmux.Pane = "%1"; r.Cwd = "/w/a" }).Rec
+	b := row("awaiting", func(r *record.Record) { r.Session = "b"; r.Tmux.Pane = "%2"; r.Cwd = "/w/b" }).Rec
+	c := row("awaiting", func(r *record.Record) { r.Session = "c"; r.Tmux.Pane = "%3"; r.Cwd = "/w/c" }).Rec
+	allPanes := map[string]tmux.Pane{
+		"%1": {ID: "%1", Session: "work", Window: 1, WindowName: "w1", Index: 0},
+		"%2": {ID: "%2", Session: "work", Window: 1, WindowName: "w1", Index: 1},
+		"%3": {ID: "%3", Session: "work", Window: 2, WindowName: "w2", Index: 0},
+		"%9": {ID: "%9", Session: "work", Window: 3, WindowName: "cur", Index: 0, Active: true, WindowActive: true},
+	}
+	m.apply(snapMsg{recs: []record.Record{live, a, b, c}, panes: allPanes, at: t0})
+	// a, b, c vanish; live remains current
+	m.apply(snapMsg{recs: []record.Record{live}, panes: map[string]tmux.Pane{"%9": allPanes["%9"]}, at: t0})
+	if m.sel != "live" || len(m.remembered) != 3 {
+		t.Fatalf("setup: sel=%q remembered=%d", m.sel, len(m.remembered))
+	}
+
+	// Forgetting a (first in w1) moves caret to b, not back to live.
+	m.sel = memSel + "a"
+	m.act(false, "agent")
+	if m.sel != memSel+"b" {
+		t.Fatalf("after forgetting a: got %q, want %q", m.sel, memSel+"b")
+	}
+
+	// Forgetting b (last in w1) moves caret to c (agent in w2), skipping w2's window heading.
+	m.act(false, "agent")
+	if m.sel != memSel+"c" {
+		t.Fatalf("after forgetting b: got %q, want %q", m.sel, memSel+"c")
+	}
+
+	// Forgetting c (the last remembered agent) falls back to live.
+	m.act(false, "agent")
+	if m.sel != "live" {
+		t.Fatalf("after forgetting last remembered: got %q, want %q", m.sel, "live")
+	}
+}
+
+func TestForgettingLastRememberedAgentMovesToPrevious(t *testing.T) {
+	m := newModel("s")
+	m.memPath = filepath.Join(t.TempDir(), "memory.json")
+	live := row("awaiting", func(r *record.Record) { r.Session = "live"; r.Tmux.Pane = "%9"; r.Cwd = "/w/live" }).Rec
+	a := row("awaiting", func(r *record.Record) { r.Session = "a"; r.Tmux.Pane = "%1"; r.Cwd = "/w/a" }).Rec
+	b := row("awaiting", func(r *record.Record) { r.Session = "b"; r.Tmux.Pane = "%2"; r.Cwd = "/w/b" }).Rec
+	allPanes := map[string]tmux.Pane{
+		"%1": {ID: "%1", Session: "work", Window: 1, WindowName: "w1", Index: 0},
+		"%2": {ID: "%2", Session: "work", Window: 2, WindowName: "w2", Index: 0},
+		"%9": {ID: "%9", Session: "work", Window: 3, WindowName: "cur", Index: 0, Active: true, WindowActive: true},
+	}
+	m.apply(snapMsg{recs: []record.Record{live, a, b}, panes: allPanes, at: t0})
+	m.apply(snapMsg{recs: []record.Record{live}, panes: map[string]tmux.Pane{"%9": allPanes["%9"]}, at: t0})
+
+	// Forgetting the bottom remembered agent b steps up to a (not live, not w1's heading).
+	m.sel = memSel + "b"
+	m.act(false, "agent")
+	if m.sel != memSel+"a" {
+		t.Fatalf("after forgetting bottom agent b: got %q, want %q", m.sel, memSel+"a")
+	}
+
+	// Forgetting a window heading when another window remains stays on the next window heading.
+	c := row("awaiting", func(r *record.Record) { r.Session = "c"; r.Tmux.Pane = "%3"; r.Cwd = "/w/c" }).Rec
+	m.apply(snapMsg{recs: []record.Record{live, c}, panes: map[string]tmux.Pane{
+		"%3": {ID: "%3", Session: "work", Window: 2, WindowName: "w2", Index: 0},
+		"%9": allPanes["%9"],
+	}, at: t0})
+	m.apply(snapMsg{recs: []record.Record{live}, panes: map[string]tmux.Pane{"%9": allPanes["%9"]}, at: t0})
+
+	m.sel = memWin + "work:1"
+	m.act(false, "agent")
+	if m.sel != memWin+"work:2" {
+		t.Fatalf("after forgetting window work:1: got %q, want %q", m.sel, memWin+"work:2")
+	}
+}

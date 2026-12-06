@@ -66,7 +66,8 @@ type Row struct {
 	Rec   record.Record
 	Pane  tmux.Pane
 	Ended time.Time
-	Rang  bool // it rang the bell since the person was last in its pane
+	Been  time.Time // when the person was last in this session's pane
+	Rang  bool      // it rang the bell since the person was last in its pane
 }
 
 // Seen is when a session's seq last changed, to spot a writer that stopped renewing.
@@ -224,6 +225,14 @@ func classify(r Row, seen map[string]Seen, now time.Time) Status {
 		if rec.MayNeed > 0 { // judged, not declared: amber, never the red of a declared wait
 			return Status{Word: "check", Glyph: "?", Style: amber, Needs: true,
 				Detail: fmt.Sprintf("may need you (judged %.0f%%)", rec.MayNeed*100)}
+		}
+		if rec.Host == "agy" {
+			// agy uses implicit prefix caching with no fixed TTL: stay done until the person
+			// visits the pane (or before any turn has run), then settle to idle.
+			if rec.LastRequest == 0 || (!r.Been.IsZero() && !r.Been.Before(time.UnixMilli(rec.Since))) {
+				return Status{Word: "idle", Glyph: "◇", Style: dim, Idle: true, Detail: "idle"}
+			}
+			return Status{Word: "done", Glyph: "◆", Style: green.Bold(true), Needs: true, Detail: "finished"}
 		}
 		// With no reading yet (just loaded), judge by how long it has been finished.
 		if left > 0 || (!hasCache && since < time.Duration(max(rec.CacheTTL, 300_000))*time.Millisecond) {
@@ -519,6 +528,8 @@ func Inspect(r Row, seen map[string]Seen, now time.Time, newest string, burn []f
 			v = text.Render(clock(left) + " left")
 		}
 		out = append(out, label("cache")+meter(cacheFrac(rec, left), 10, amber)+" "+v)
+	} else if rec.CacheAlert != nil {
+		out = append(out, fit(label("cache")+amber.Render("⚠ "+rec.CacheAlert.Detail), w))
 	}
 	if c := rec.Context; c != nil && c.Window > 0 {
 		f := float64(c.Tokens) / float64(c.Window)
@@ -526,9 +537,17 @@ func Inspect(r Row, seen map[string]Seen, now time.Time, newest string, burn []f
 			dim.Render(" "+kTokens(c.Tokens)+"/"+kTokens(c.Window)))
 	}
 	if rec.Model != "" || rec.Version != "" {
-		v := text.Render(shortModel(rec.Model)) + dim.Render(" · cc ") + text.Render(rec.Version)
-		if rec.Version != "" && newest != "" && rec.Version != newest {
-			v += amber.Render(" < " + newest)
+		v := text.Render(shortModel(rec.Model))
+		switch {
+		case rec.Host == "agy" && rec.Version != "":
+			v += dim.Render(" · agy ") + text.Render(rec.Version)
+		case rec.Host == "agy":
+			v += dim.Render(" · agy")
+		default:
+			v += dim.Render(" · cc ") + text.Render(rec.Version)
+			if rec.Version != "" && newest != "" && rec.Version != newest {
+				v += amber.Render(" < " + newest)
+			}
 		}
 		out = append(out, label("model")+v)
 	}

@@ -85,6 +85,12 @@ type Cache struct {
 	Warm      bool  `json:"warm"`
 }
 
+// CacheAlert is an actionable prompt-cache anomaly (used for hosts without a fixed TTL, like agy).
+type CacheAlert struct {
+	Kind   string `json:"kind"`   // "thrash" | "reheat"
+	Detail string `json:"detail"` // human-readable finding for the inspection pane
+}
+
 // CacheLeft is how long the prompt cache has before it expires (zero when cold); false when
 // there is no reading. comb's reading wins; without it, the last request plus the guessed lifetime.
 func (r Record) CacheLeft(now time.Time) (time.Duration, bool) {
@@ -103,6 +109,7 @@ func (r Record) CacheLeft(now time.Time) (time.Duration, bool) {
 // Times are epoch ms.
 type Record struct {
 	Session             string           `json:"session"`
+	Host                string           `json:"host,omitempty"` // "" or "claude" for Claude Code; "agy" for Antigravity CLI
 	Title               string           `json:"title"`
 	Cwd                 string           `json:"cwd"`
 	Branch              string           `json:"branch"`
@@ -111,7 +118,8 @@ type Record struct {
 	Since               int64            `json:"since"`
 	LastRequest         int64            `json:"lastRequest"`
 	CacheTTL            int64            `json:"cacheTtl"`
-	Cache               *Cache           `json:"cache"`       // comb's reading of the prompt cache; nil when it had none
+	Cache               *Cache           `json:"cache"`                // comb's reading of the prompt cache; nil when it had none
+	CacheAlert          *CacheAlert      `json:"cacheAlert,omitempty"` // actionable cache anomaly (thrashing, repeated cold re-prefills)
 	BashTimeout         int64            `json:"bashTimeout"` // ms a Bash call without its own timeout may run
 	Seq                 int64            `json:"seq"`
 	Main                bool             `json:"main"`

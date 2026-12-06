@@ -84,7 +84,8 @@ func (m *model) rows() []Row {
 	}
 	sortRows(rows)
 	for i, r := range rows {
-		rows[i].Rang = r.Rec.Rang.At > 0 && time.UnixMilli(r.Rec.Rang.At).After(m.been[r.Rec.Session])
+		rows[i].Been = m.been[r.Rec.Session]
+		rows[i].Rang = r.Rec.Rang.At > 0 && time.UnixMilli(r.Rec.Rang.At).After(rows[i].Been)
 	}
 	return rows
 }
@@ -194,6 +195,7 @@ func (m *model) act(resume bool, level string) tea.Cmd {
 	if len(as) == 0 {
 		return nil
 	}
+	before, wasSel := m.order(), m.sel
 	m.mem = memory.Load(m.memPath)
 	ws := rebuilds(as, m.remembered, m.mem)
 	for _, a := range as {
@@ -201,7 +203,7 @@ func (m *model) act(resume bool, level string) tea.Cmd {
 	}
 	_ = memory.Save(m.memPath, m.mem)
 	m.remembered = memory.Remembered(m.mem, m.recs)
-	m.sel = m.home()
+	m.sel = m.nextMemSel(before, wasSel)
 	if !resume {
 		m.say(fmt.Sprintf("forgot %d", len(as)))
 		return nil
@@ -216,6 +218,51 @@ func (m *model) act(resume bool, level string) tea.Cmd {
 		}
 		return nil
 	}
+}
+
+// nextMemSel picks where the caret lands after remembered items are removed: the next surviving
+// remembered item of the same kind (agent or window heading) in before, else the previous one,
+// else m.home(). Keeping agents on agents avoids landing on a window heading where a follow-up `x`
+// would forget the whole window.
+func (m *model) nextMemSel(before []string, wasSel string) string {
+	if len(m.remembered) == 0 {
+		return m.home()
+	}
+	prefix := memSel
+	if strings.HasPrefix(wasSel, memWin) {
+		prefix = memWin
+	}
+	after := map[string]bool{}
+	for _, id := range m.order() {
+		if strings.HasPrefix(id, prefix) {
+			after[id] = true
+		}
+	}
+	pos := -1
+	for i, id := range before {
+		if id == wasSel {
+			pos = i
+			break
+		}
+	}
+	if pos >= 0 {
+		for i := pos + 1; i < len(before); i++ {
+			if after[before[i]] {
+				return before[i]
+			}
+		}
+		for i := pos - 1; i >= 0; i-- {
+			if after[before[i]] {
+				return before[i]
+			}
+		}
+	}
+	for _, id := range m.order() {
+		if after[id] {
+			return id
+		}
+	}
+	return m.home()
 }
 
 type noteMsg string
@@ -299,7 +346,7 @@ func (m *model) burn(id string) []float64 {
 func (m *model) newest() string {
 	best := ""
 	for _, r := range m.recs {
-		if newer(r.Version, best) {
+		if r.Host != "agy" && newer(r.Version, best) {
 			best = r.Version
 		}
 	}

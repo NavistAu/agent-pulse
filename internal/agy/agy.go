@@ -782,11 +782,14 @@ func ringBell(t *record.Tmux) {
 }
 
 func writeToast(pane, reason string) {
-	id := strings.TrimPrefix(pane, "%")
-	dir := "/tmp/pulse-toast"
+	dir := strings.TrimSpace(os.Getenv("PULSE_TOAST_DIR"))
+	if dir == "" {
+		return
+	}
 	if _, err := os.Stat(dir); err != nil {
 		return
 	}
+	id := strings.TrimPrefix(pane, "%")
 	var lines []string
 	if reason == "" {
 		lines = []string{"", "--remove", "--group", "pulse-" + id}

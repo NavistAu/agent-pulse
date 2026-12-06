@@ -267,7 +267,7 @@ export function permissionAsked(l: Lanes, agent: string, tool: string, input: un
   const free = ([id]: [string, unknown]) => !l.blocked[id]
   // Exact matches all holding a cause already (a question's or plan's own PermissionRequest): nothing new.
   if (exact.length && !exact.some(free)) return undefined
-  // shortcut: a hook that rewrote the input (trash-safe → trash) defeats the exact match; newest same-tool call is the best guess.
+  // shortcut: a hook that rewrote the input (e.g. a wrapper rewriting rm → trash) defeats the exact match; newest same-tool call is the best guess.
   const id = (exact.find(free) ?? same.find(free))?.[0] ?? `perm:${agent}:${now}`
   l.blocked[id] = { reason: `permission: ${tool}`, agent, turn: l.turns[agent] ?? '', visibleAt: now + DEBOUNCE }
   return id

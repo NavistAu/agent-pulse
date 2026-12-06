@@ -1,68 +1,77 @@
 # pulse
 
-Live state of every Claude Code session in tmux. Each session's mod publishes a record to comb
-(`pulse.sessions.<session id>`, renewed every 5 s with a 15 s TTL, so a dead session disappears on
-its own). The `pulse` binary draws tab badges and a popup tree from those records.
+Live state of every **Claude Code** and **Antigravity CLI (`agy`)** session in tmux. Each session publishes a record to [beachcomber](https://beachcomber.sh) (`comb`) at `pulse.sessions.<session-id>` (renewed every 5 s with a 15 s TTL, so dead sessions expire automatically). The `pulse` binary renders tmux window tab badges, a persistent sidebar, and a popup tree from those records.
 
-States: blocked (`!`, critical bell + toast) · working · unsure (a turn ended without a Stop) ·
-background · sleeping (only wakeups/crons pending) · awaiting (nothing pending: normal bell).
+## States
 
-The model can escalate with the `mcp__pulse__ring` tool, or say it cannot go on without you with
-`mcp__pulse__wait` (shown as `you`, red, one bell, no keepalive); both clear on your next prompt.
+- **blocked** (`!`, critical bell + optional toast) — waiting on tool permission or confirmation
+- **you** (`◉`, critical bell + optional toast) — explicitly waiting on you (`mcp__pulse__wait` on Claude Code, `ask_question` on `agy`)
+- **fail** (`✗`, critical bell) — API/tool error
+- **check** (`?`, amber, no bell) — turn ended abnormally (`unsure`), or optional turn-end judge thinks the reply waits on you
+- **working** (`think` / `tools` / `stuck` / `cmpct`) — active turn or foreground tool call
+- **background** (`subs` / `waits` / `quiet` / `hung?`) — main loop idle while subagents or background tasks run
+- **sleeping** (`loop` / `waits`) — only scheduled wakeups/crons pending
+- **done** (`◆`, normal bell) / **idle** (`◇`) — turn finished; for Claude Code, `done → idle` follows prompt-cache expiry, while for `agy` (implicit prefix caching with no fixed TTL) it follows **unseen → seen** when you visit the pane
 
-At each turn end, a local decision model (Clef-Flash on lan-host, `svc.clef` in the example.internal repo)
-judges whether the agent's last message waits on you. A yes shows as amber `check` (`?` on the tab),
-never a bell, until the session moves on. The turn never waits for the answer. `PULSE_JUDGE=0` turns
-it off, and `PULSE_JUDGE_URL` points it somewhere else.
+## Prerequisites
 
-Check it: `comb get --global pulse.sessions`.
+- **tmux**
+- **beachcomber (`comb`)** running as your session pub/sub store (`comb get --global pulse.sessions`)
+- **Go 1.24+** (when building from source)
+- Optional: **`claude-comb`** for exact Claude Code prompt-cache readings (`claude.cache`) instead of TTL estimation
+- Optional: **`claude-scanline`** for live `agy` telemetry (`agy_statusline.<conversation-id>`)
 
-Pulse needs comb; claude-comb is optional. With claude-comb installed, the prompt-cache state is its reading, not
-an estimate: the heartbeat's one `comb io` puts the record and reads `claude.cache` for this session (the session id
-is passed in the spawn's `CLAUDE_CODE_SESSION_ID`), and the next record carries `cache: {expiresAt, ttl, warm}` (`expiresAt` null: cold). The keepalive and
-handover decisions and the TUI's cache bar use `expiresAt`. Without claude-comb, or with no reading (no statusline yet, comb
-down) both fall back to the last request plus a lifetime guessed from `ENABLE_PROMPT_CACHING_1H`.
+## Installation
 
-## The pulse binary
+### Build from source
 
-Build: `mise run build` (writes `plugin/bin/pulse`; needs comb's `libbeachcomber`, found beside
-`comb` or in Homebrew's lib).
+```sh
+mise run build   # or: go build -o plugin/bin/pulse ./cmd/pulse
+```
 
-tmux setup, once:
+### tmux setup (once)
 
-    source-file -q ~/.local/state/pulse/pulse.tmux   # in your tmux config; the mod writes it
+Add to your `tmux.conf`:
 
-and put `#{E:@pulse_tab}` in `window-status-format` and `window-status-current-format`. The file
-sets `status-interval 1` (spinners) and binds `prefix C-p` to the popup.
+```tmux
+source-file -q ~/.local/state/pulse/pulse.tmux
+```
 
-- Tab: one session's lanes (`⠋ ◐ ⣾2`, `! ◐`, `◆ 4m`, `☾12m`), or with several sessions in a
-  window, counts per state, most urgent first (`!1 ◆2 ⠋`).
-- Popup (`pulse tui`): every session grouped by tmux session and window, with its lanes, timers and
-  prompt-cache age. A click or the arrows select; `enter` or `space` jumps to the pane.
-- Parking: `M-i` (or `i` in the sidebar) marks a pane's agent idle on purpose (`@pulse_idle`). A
-  parked agent, or one whose pane is collapsed (`@precollapse_h`, `M-m`), is drawn faint, needs
-  nothing, gets no done bell and no keepalive; it still rings when it asks or fails.
-- Handover: when the cache of an idle session over 100k context is about to expire, and no work of
-  its own is moving, pulse asks the agent once for a handover. It is saved to
-  `~/.local/state/pulse/handover/<session>.md`, and the sidebar shows `handed over`. If you come back
-  after the cache has gone cold, `f` replaces the pane with a fresh session that reads the handover.
-  That is cheaper than a cold return, and `claude --resume <id>` still opens the old session.
-  `PULSE_HANDOVER=0` turns it off.
-- Restore: the sidebars remember every agent's tmux session, window, pane, folder and branch, and
-  each such window's layout and every pane in it (`~/.local/state/pulse/memory.json`, kept 7 days).
-  An agent whose session is gone from a crash or a reboot shows under **remembered**, grouped by the
-  window it was in, with its name, Claude Code's title for the session and your last prompt. One you
-  ended on purpose (`/exit`, `/clear`, a resume, logout) is forgotten. On a window's heading,
-  `enter`/`r` rebuilds the window as it was: every pane, shells and sidebar too, under its layout. On
-  an agent: `enter`/`r` resumes it (`claude --resume` where it was), `R` its whole window, `^R` its
-  tmux session, `A` everything; `x`, `X`, `^X` forget the same. Nothing restores by itself. After a reboot,
-  `pulse restore` in a fresh tmux opens straight on the remembered agents.
-- Awake: `pulse awake on` keeps a closed-lid laptop working on battery while agents run
-  (`pmset -b disablesleep 1`); a detached watcher turns it off and sleeps the machine at 20%
-  battery, or once no session has worked for 30 minutes. `pulse awake off`, `pulse awake status`.
-  The sidebar headline shows `awake` while it is on. Off by default. It needs root for `pmset`,
-  through a rule added once with `sudo visudo -f /etc/sudoers.d/pulse-awake`:
+and include `#{E:@pulse_tab}` in `window-status-format` and `window-status-current-format`. `pulse.tmux` sets keybindings (`prefix C-p` popup, `C-M-s` sidebar, `prefix s` sidebar across all windows, `M-i` park/unpark) and window colour hooks.
 
-  ```
+### Claude Code plugin
+
+Install the plugin in `plugin/` (see `plugin/.claude-plugin/plugin.json`). It registers the lifecycle hooks, heartbeat, `mcp__pulse__ring`, and `mcp__pulse__wait`.
+
+### Antigravity CLI (`agy`) plugin
+
+Install or link `agy-plugin/` into your Antigravity CLI plugins directory. It registers `SessionStart`, `PreInvocation`, `PreToolUse` (scoped to `ask_question`), `PostToolUse`, and `Stop` hooks calling `pulse agy-hook`, which maintains a per-session heartbeat merging `agy_statusline.<conversation-id>` from `comb` and watches the transcript for progress and cache anomalies (`thrash` / `reheat`).
+
+## Configuration
+
+All optional features are controlled via environment variables:
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `PULSE_JUDGE_URL` | *(unset / off)* | HTTP endpoint for an optional turn-end judgment model (receives masked last assistant message; `p >= 0.5` flags amber `check ?`). Set `PULSE_JUDGE=0` to disable explicitly. |
+| `PULSE_JUDGE_MODEL` | `clef-flash` | Model name sent in requests to `PULSE_JUDGE_URL`. |
+| `PULSE_TOAST_DIR` | *(unset / off)* | Directory for optional desktop notification request files (`.req`). When unset, pulse uses tmux bells only. |
+| `PULSE_HANDOVER` | `1` | Claude Code only: set to `0` to disable automatic handover prompts before a >100k context cache expires. |
+| `PULSE_KEEPALIVE` | `1` | Claude Code only: set to `0` to disable automatic keepalive turns while background work runs. |
+
+## Features & keybindings
+
+- **Sidebar & popup (`pulse tui [--popup | --sidebar WIDTH]`)**: Sessions grouped by tmux session and window. Click or use `↑`/`↓` (`j`/`k`) to select, `enter`/`space` to jump to the pane, `n`/`tab` for next session needing you, `0`–`9` to jump to a window, `i` to park/unpark, `q`/`esc` to quit.
+- **Parking (`M-i` or `i`)**: Marks an agent intentionally idle (`@pulse_idle`). Parked or collapsed panes recede, suppress done bells and keepalives, and still alert on `asks` or `fail`.
+- **Handover (Claude Code)**: Before an idle >100k-token cache expires, pulse asks the agent once for a handover saved to `~/.local/state/pulse/handover/<session>.md`. Press `f` in the sidebar to replace the pane with a fresh session from that handover.
+- **Cache anomaly detection (`agy`)**: Instead of a cache TTL bar, `pulse` tracks recent `PLANNER_RESPONSE` token counts and surfaces actionable findings only when triggered — **prefix thrashing** (`≥3` rapid turns `<2m` apart with `<50%` cache hit on `≥20k` ctx) or **repeated cold re-prefills** (`≥2` cold turns on `≥100k` ctx → suggests `/compact`).
+- **Restore (`pulse restore`)**: Remembers live agents' tmux layout, panes, folders, and branches for 7 days (`~/.local/state/pulse/memory.json`). Agents ended intentionally (`/exit`, `/clear`, etc.) are forgotten; sessions lost to a crash or reboot appear under **remembered** (`r`/`R`/`^R`/`A` to resume, `x`/`X`/`^X` to forget).
+- **Awake (macOS, optional)**: `pulse awake on|off|status` keeps a closed-lid MacBook awake on battery while agents are busy (`pmset -b disablesleep 1`), auto-disabling at 20% battery or after 30m idle. Requires a one-time `sudo visudo -f /etc/sudoers.d/pulse-awake` rule:
+
+  ```sudoers
   <your-user> ALL=(root) NOPASSWD: /usr/bin/pmset -b disablesleep 0, /usr/bin/pmset -b disablesleep 1
   ```
+
+## License
+
+MIT — see [LICENSE](LICENSE).

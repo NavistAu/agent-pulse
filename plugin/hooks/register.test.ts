@@ -13,7 +13,7 @@ function stubEngine(on: On, env: Record<string, string> = {}, now = 1000) {
   const files: Record<string, string> = {}
   const writes: string[] = []
   const clock = mock.clock(on, { now })
-  mock.env(on, { TMUX_PANE: '%3', TMUX: '/tmp/tmux-501/default,99,0', HOME: '/h', ...env })
+  mock.env(on, { TMUX_PANE: '%3', TMUX: '/tmp/tmux-501/default,99,0', HOME: '/h', PULSE_TOAST_DIR: '/tmp/pulse-toast', ...env })
   let held: Promise<void> | undefined
   const s = {
     session: 's1',
@@ -526,7 +526,7 @@ test('the person prompting a session with an hour-silent shell tells the agent w
 })
 
 test('a main turn end asks the judge off the turn path; a yes shows as mayNeed until the session moves on', async ($, on) => {
-  const s = stubEngine(on)
+  const s = stubEngine(on, { PULSE_JUDGE_URL: 'http://judge.local:8089/v1/systemone' })
   const asked: { url: string; body: string }[] = []
   let answer = 0.8
   let release: (() => void) | undefined

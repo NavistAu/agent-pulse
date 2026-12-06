@@ -7,7 +7,7 @@ import {
   permissionDenied, personPrompted, syncSubagents, syncShells, hungWork, record, ring, waitOn, step, stop, subagentStart, subagentStop, task, turnEnd, turnStart,
   type Cache, type Lanes, type State,
 } from './lanes'
-import { JUDGE_TIMEOUT, JUDGE_URL, judgeBody, judged, MAY_NEED, wouldAsk } from './judge'
+import { DEFAULT_JUDGE_MODEL, JUDGE_TIMEOUT, judgeBody, judged, MAY_NEED, wouldAsk } from './judge'
 
 const LANES = { plugin: 'pulse', key: 'lanes' } as const
 const PUBLISHED = { plugin: 'pulse', key: 'published' } as const
@@ -86,10 +86,12 @@ async function parked($: EngineInterface) {
   return idle === '1' || !!collapsed
 }
 
-// A request file in the claude-toast queue (a LaunchAgent hands it to alerter), as sidecar does.
+// Optional file-based toast queue (enabled when PULSE_TOAST_DIR is set).
 async function toast($: EngineInterface, pane: string, args: string[]) {
+  const dir = (await $.env.get('PULSE_TOAST_DIR'))?.trim()
+  if (!dir) return
   const id = pane.replace('%', '')
-  await $.fs.write(`/tmp/pulse-toast/pulse-${id}-${await $.clock.now()}-${counter++}.req`,
+  await $.fs.write(`${dir}/pulse-${id}-${await $.clock.now()}-${counter++}.req`,
     ['', ...args, '--group', `pulse-${id}`].join('\n') + '\n')
 }
 
@@ -158,10 +160,12 @@ async function logJudge($: EngineInterface, ask: { state: { message: string }; t
 async function judge($: EngineInterface, ask: { state: { message: string }; tokens: number }, turn: string) {
   const env = await $.env.get('PULSE_JUDGE')
   if (env === '0') return logJudge($, ask, { off: true })
-  const url = (await $.env.get('PULSE_JUDGE_URL')) || JUDGE_URL
+  const url = (await $.env.get('PULSE_JUDGE_URL'))?.trim()
+  if (!url) return
+  const model = (await $.env.get('PULSE_JUDGE_MODEL'))?.trim() || DEFAULT_JUDGE_MODEL
   const started = await $.clock.now()
   const res = await Promise.race([
-    $.http.fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: judgeBody(ask.state) }).catch(() => undefined),
+    $.http.fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: judgeBody(ask.state, model) }).catch(() => undefined),
     $.clock.sleep(JUDGE_TIMEOUT).then(() => undefined),
   ])
   const p = res?.ok ? judged(res.text) : undefined

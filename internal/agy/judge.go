@@ -13,10 +13,10 @@ import (
 )
 
 const (
-	defaultJudgeURL = "http://judge.local:8089/v1/systemone"
-	judgeTimeout    = 45 * time.Second
-	mayNeedMin      = 0.5
-	judgeMaxChars   = 2000
+	defaultJudgeModel = "clef-flash"
+	judgeTimeout      = 45 * time.Second
+	mayNeedMin        = 0.5
+	judgeMaxChars     = 2000
 )
 
 var judgeMasks = []struct {
@@ -26,11 +26,10 @@ var judgeMasks = []struct {
 	{regexp.MustCompile(`(?i)(token|key|password|secret|bearer)\s*[=:]\s*\S+`), `$1=…`},
 	{regexp.MustCompile(`\b(https?|op|bao|vault)://\S+`), `<url>`},
 	{regexp.MustCompile(`\b\d{1,3}(\.\d{1,3}){3}(/\d+)?\b`), `<ip>`},
-	{regexp.MustCompile(`(?i)\b[\w-]+(\.[\w-]+)*\.(29c\.sh|com\.au|local)\b`), `<host>`},
-	{regexp.MustCompile(`(?i)\b29c\.sh\b`), `<repo>`},
+	{regexp.MustCompile(`(?i)\b[\w-]+(\.[\w-]+)*\.(internal|lan|local|home\.arpa)\b`), `<host>`},
 	{regexp.MustCompile(`[\w.+-]+@[\w-]+\.[\w.]+`), `<email>`},
-	{regexp.MustCompile(`\b(?:\+?61|0)4\d{2}\s?\d{3}\s?\d{3}\b`), `<phone>`},
-	{regexp.MustCompile(`(?i)(\$|\bAUD\s?|\bUSD\s?)\s?\d[\d,]*(\.\d+)?k?\b`), `<amount>`},
+	{regexp.MustCompile(`\b\+?\d{2,4}[\s-]?\d{3,4}[\s-]?\d{3,4}\b`), `<phone>`},
+	{regexp.MustCompile(`(?i)(\$|\bAUD\s?|\bUSD\s?|\bEUR\s?)\s?\d[\d,]*(\.\d+)?k?\b`), `<amount>`},
 }
 
 // maskForJudge scrubs secrets and identifying details before sending a turn-end message to the
@@ -54,8 +53,12 @@ type judgeRequest struct {
 }
 
 func judgeBody(answer string) ([]byte, error) {
+	model := strings.TrimSpace(os.Getenv("PULSE_JUDGE_MODEL"))
+	if model == "" {
+		model = defaultJudgeModel
+	}
 	req := judgeRequest{
-		Model: "clef-flash",
+		Model: model,
 		State: map[string]any{"message": maskForJudge(answer)},
 		Questions: map[string]any{
 			"needs": map[string]any{
@@ -89,15 +92,16 @@ func parseJudged(raw []byte) (float64, bool) {
 	return p, true
 }
 
+// judgeURL returns the configured turn-end judge endpoint, or "" when unconfigured/disabled.
 func judgeURL() string {
-	if v, ok := os.LookupEnv("PULSE_JUDGE_URL"); ok {
-		v = strings.TrimSpace(v)
-		if v == "" || strings.EqualFold(v, "off") || v == "0" {
-			return ""
-		}
-		return v
+	if strings.TrimSpace(os.Getenv("PULSE_JUDGE")) == "0" {
+		return ""
 	}
-	return defaultJudgeURL
+	v := strings.TrimSpace(os.Getenv("PULSE_JUDGE_URL"))
+	if v == "" || strings.EqualFold(v, "off") || v == "0" {
+		return ""
+	}
+	return v
 }
 
 // askJudge asks the LAN judge model whether the agent's last message leaves the work waiting on

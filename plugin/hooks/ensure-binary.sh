@@ -8,7 +8,7 @@ set -euo pipefail
 PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT}"
 DATA_DIR="${CLAUDE_PLUGIN_DATA}"
 BINARY="pulse"
-REPO="navistau/pulse"
+REPO="navistau/agent-pulse"
 INSTALLER_URL="https://raw.githubusercontent.com/navistau/claude-plugins/main/install-gh-release.sh"
 
 # Local dev build beside the plugin wins if present.

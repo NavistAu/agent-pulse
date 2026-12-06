@@ -3,7 +3,7 @@
 ## Reporting a vulnerability
 
 Report privately via GitHub Security Advisories:
-`https://github.com/navistau/pulse/security/advisories/new`
+`https://github.com/navistau/agent-pulse/security/advisories/new`
 
 Do not open a public issue for a suspected vulnerability.
 

@@ -19,7 +19,7 @@ Live state of every **Claude Code** and **Antigravity CLI (`agy`)** session in t
 - **beachcomber (`comb`)** running as your session pub/sub store (`comb get --global pulse.sessions`)
 - **Go 1.24+** (when building from source)
 - Optional: **`claude-comb`** for exact Claude Code prompt-cache readings (`claude.cache`) instead of TTL estimation
-- Optional: **`claude-scanline`** for live `agy` telemetry (`agy_statusline.<conversation-id>`)
+- Optional: **`agent-scanline`** for live `agy` telemetry (`agy_statusline.<conversation-id>`)
 
 ## Installation
 

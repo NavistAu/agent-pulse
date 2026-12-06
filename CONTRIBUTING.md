@@ -5,8 +5,8 @@ Thanks for your interest in contributing!
 ## Getting started
 
 ```sh
-git clone https://github.com/navistau/pulse.git
-cd pulse
+git clone https://github.com/navistau/agent-pulse.git
+cd agent-pulse
 go test ./...
 go build -o plugin/bin/pulse ./cmd/pulse
 ```

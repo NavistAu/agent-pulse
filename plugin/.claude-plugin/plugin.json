@@ -3,5 +3,17 @@
   "version": "0.7.2",
   "description": "Live state of each Claude Code session for tmux: lanes, blocked/awaiting, bells",
   "author": { "name": "Joshua Hogendorn" },
-  "types": "./types/index.d.ts"
+  "types": "./types/index.d.ts",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/ensure-binary.sh"
+          }
+        ]
+      }
+    ]
+  }
 }

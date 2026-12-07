@@ -53,11 +53,34 @@ All optional features are controlled via environment variables:
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `PULSE_JUDGE_URL` | *(unset / off)* | HTTP endpoint for an optional turn-end judgment model (receives masked last assistant message; `p >= 0.5` flags amber `check ?`). Set `PULSE_JUDGE=0` to disable explicitly. |
-| `PULSE_JUDGE_MODEL` | `clef-flash` | Model name sent in requests to `PULSE_JUDGE_URL`. |
+| `PULSE_JUDGE_URL` | *(unset / off)* | System One (`POST /v1/systemone`) endpoint for an optional turn-end judgment model (receives masked last assistant message; flags amber `check ?` when `p >= threshold`). Works with local/remote [Kev](https://github.com/jaredpalmer/kev), Clef-Flash (`llama-server`), or hosted Jev. Set `PULSE_JUDGE=0` to disable explicitly. |
+| `PULSE_JUDGE_MODEL` | `clef-flash` | Model name sent in requests to `PULSE_JUDGE_URL` (e.g. `kev-latest`, `clef-flash`, `jev-1.13.0`). |
+| `PULSE_JUDGE_API_KEY` | *(unset)* | Optional Bearer token sent in `Authorization: Bearer <key>` (for hosted Jev or an auth-protected remote server). |
+| `PULSE_JUDGE_THRESHOLD` | `0.5` | Probability cutoff in `(0, 1]` for flagging amber `check ?` (e.g. `0.35` for `Kev-4B`, `0.5` for `Clef-Flash` / `Jev`). |
+| `PULSE_JUDGE_TIMEOUT` | `45` | Request timeout in seconds (increase for slower CPU-only remote hosts). |
 | `PULSE_TOAST_DIR` | *(unset / off)* | Directory for optional desktop notification request files (`.req`). When unset, pulse uses tmux bells only. |
 | `PULSE_HANDOVER` | `1` | Claude Code only: set to `0` to disable automatic handover prompts before a >100k context cache expires. |
 | `PULSE_KEEPALIVE` | `1` | Claude Code only: set to `0` to disable automatic keepalive turns while background work runs. |
+
+### Turn-end judge presets
+
+Any `POST /v1/systemone` decision model works — local, on another LAN host, or hosted:
+
+```sh
+# Local or remote Kev (https://github.com/jaredpalmer/kev)
+export PULSE_JUDGE_URL="http://127.0.0.1:8009/v1/systemone"   # or http://<lan-host>:8009/v1/systemone
+export PULSE_JUDGE_MODEL="kev-latest"
+export PULSE_JUDGE_THRESHOLD="0.35"   # recommended for Kev-4B
+
+# Local or remote Clef-Flash (llama-server)
+export PULSE_JUDGE_URL="http://<lan-host>:8089/v1/systemone"
+export PULSE_JUDGE_MODEL="clef-flash"
+
+# Hosted Jev (TypeSafe API — messages are masked before leaving, but still sent off-host)
+export PULSE_JUDGE_URL="https://api.typesafe.ai/v1/systemone"
+export PULSE_JUDGE_MODEL="jev-1.13.0"
+export PULSE_JUDGE_API_KEY="ts_..."
+```
 
 ## Features & keybindings
 

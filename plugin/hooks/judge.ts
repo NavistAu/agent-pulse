@@ -38,6 +38,23 @@ export const DEFAULT_JUDGE_MODEL = 'clef-flash'
 export const JUDGE_TIMEOUT = 45_000
 export const MAY_NEED = 0.5 // at or above: amber `check`, never a bell
 
+export function parseThreshold(raw: string | undefined): number {
+  const n = Number(raw?.trim())
+  return Number.isFinite(n) && n > 0 && n <= 1 ? n : MAY_NEED
+}
+
+export function parseTimeoutMs(raw: string | undefined): number {
+  const s = Number(raw?.trim())
+  return Number.isFinite(s) && s > 0 ? Math.round(s * 1000) : JUDGE_TIMEOUT
+}
+
+export function judgeHeaders(apiKey: string | undefined): Record<string, string> {
+  const h: Record<string, string> = { 'Content-Type': 'application/json' }
+  const k = apiKey?.trim()
+  if (k) h['Authorization'] = `Bearer ${k}`
+  return h
+}
+
 export function judgeBody(state: { message: string }, model = DEFAULT_JUDGE_MODEL): string {
   return JSON.stringify({ model, state, questions: QUESTION })
 }

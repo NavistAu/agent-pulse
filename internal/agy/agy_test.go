@@ -329,13 +329,29 @@ func TestReadTranscriptAndJudge(t *testing.T) {
 		t.Fatalf("maskForJudge leaked secret: %q", masked)
 	}
 
+	var gotAuth, gotModel string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"answers":{"needs":{"noul":0.82}}}`))
+		gotAuth = r.Header.Get("Authorization")
+		var req struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		gotModel = req.Model
+		_, _ = w.Write([]byte(`{"answers":{"needs":{"noul":0.42}}}`))
 	}))
 	defer srv.Close()
 	t.Setenv("PULSE_JUDGE_URL", srv.URL)
+	t.Setenv("PULSE_JUDGE_MODEL", "kev-latest")
+	t.Setenv("PULSE_JUDGE_API_KEY", "sk-test-123")
+	t.Setenv("PULSE_JUDGE_THRESHOLD", "0.35")
+	t.Setenv("PULSE_JUDGE_TIMEOUT", "10")
 	p, ok := askJudge(context.Background(), sum.LastResponse)
-	if !ok || p != 0.82 {
-		t.Fatalf("askJudge unexpected: p=%v ok=%v", p, ok)
+	if !ok || p != 0.42 || gotAuth != "Bearer sk-test-123" || gotModel != "kev-latest" {
+		t.Fatalf("askJudge unexpected: p=%v ok=%v auth=%q model=%q", p, ok, gotAuth, gotModel)
+	}
+	// Above-score threshold suppresses match
+	t.Setenv("PULSE_JUDGE_THRESHOLD", "0.5")
+	if _, ok := askJudge(context.Background(), sum.LastResponse); ok {
+		t.Fatal("expected p=0.42 to be rejected at threshold 0.5")
 	}
 }

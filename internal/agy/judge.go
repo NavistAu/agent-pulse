@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -104,8 +105,26 @@ func judgeURL() string {
 	return v
 }
 
-// askJudge asks the LAN judge model whether the agent's last message leaves the work waiting on
-// the person. Returns (p, true) when p >= mayNeedMin, else (0, false).
+func judgeThreshold() float64 {
+	if s := strings.TrimSpace(os.Getenv("PULSE_JUDGE_THRESHOLD")); s != "" {
+		if v, err := strconv.ParseFloat(s, 64); err == nil && v > 0 && v <= 1 {
+			return v
+		}
+	}
+	return mayNeedMin
+}
+
+func judgeTimeoutDuration() time.Duration {
+	if s := strings.TrimSpace(os.Getenv("PULSE_JUDGE_TIMEOUT")); s != "" {
+		if secs, err := strconv.ParseFloat(s, 64); err == nil && secs > 0 {
+			return time.Duration(secs * float64(time.Second))
+		}
+	}
+	return judgeTimeout
+}
+
+// askJudge asks the configured System One judge endpoint whether the agent's last message leaves
+// the work waiting on the person. Returns (p, true) when p >= threshold, else (0, false).
 func askJudge(ctx context.Context, answer string) (float64, bool) {
 	url := judgeURL()
 	if url == "" || strings.TrimSpace(answer) == "" {
@@ -115,13 +134,16 @@ func askJudge(ctx context.Context, answer string) (float64, bool) {
 	if err != nil {
 		return 0, false
 	}
-	ctx, cancel := context.WithTimeout(ctx, judgeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, judgeTimeoutDuration())
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return 0, false
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if key := strings.TrimSpace(os.Getenv("PULSE_JUDGE_API_KEY")); key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return 0, false
@@ -135,7 +157,7 @@ func askJudge(ctx context.Context, answer string) (float64, bool) {
 		return 0, false
 	}
 	p, ok := parseJudged(raw)
-	if !ok || p < mayNeedMin {
+	if !ok || p < judgeThreshold() {
 		return 0, false
 	}
 	return p, true

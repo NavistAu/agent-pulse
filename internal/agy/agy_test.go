@@ -355,3 +355,43 @@ func TestReadTranscriptAndJudge(t *testing.T) {
 		t.Fatal("expected p=0.42 to be rejected at threshold 0.5")
 	}
 }
+
+func TestDatasetCollectionAndDialogCheck(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PULSE_DATASET_DIR", dir)
+
+	st := State{
+		Record: record.Record{
+			Session: "conv-ds",
+			Host:    "agy",
+			State:   "awaiting",
+		},
+	}
+	jp := 0.77
+	now := time.Date(2026, 12, 8, 1, 30, 0, 0, time.UTC)
+	recordDatasetExample(&st, "Deployed to 10.0.0.8 with token=secret123. Ready to merge?", "turn_end", &jp, now)
+
+	raw, err := os.ReadFile(filepath.Join(dir, "2026-12-08.jsonl"))
+	if err != nil {
+		t.Fatalf("dataset file missing: %v", err)
+	}
+	line := string(raw)
+	if strings.Contains(line, "secret123") || strings.Contains(line, "10.0.0.8") {
+		t.Fatalf("dataset leaked unmasked secret/ip: %s", line)
+	}
+	if !strings.Contains(line, `"waiting_on"`) || !strings.Contains(line, `"judge_p":0.77`) {
+		t.Fatalf("dataset missing expected Kev schema fields: %s", line)
+	}
+
+	// Dialog detection flips working -> blocked (critical bell) and clears back to working.
+	st.Record.State = "working"
+	st.Record.Main = true
+	bell, toast := ApplyDialogCheck(&st, "Run git push?\nAllow once\nAlways allow\nEsc to cancel", 5000)
+	if st.Record.State != "blocked" || bell != "critical" || toast == nil || *toast != "permission dialog" {
+		t.Fatalf("dialog check did not block: state=%q bell=%q toast=%v", st.Record.State, bell, toast)
+	}
+	_, toast = ApplyDialogCheck(&st, "Compiling...\nDone.", 6000)
+	if st.Record.State != "working" || toast == nil || *toast != "" {
+		t.Fatalf("dialog check did not clear: state=%q toast=%v", st.Record.State, toast)
+	}
+}

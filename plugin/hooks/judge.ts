@@ -67,6 +67,45 @@ export function judged(text: string): number | undefined {
   } catch { return undefined }
 }
 
+export const WAITING_ON_QUESTION = {
+  waiting_on: {
+    type: 'choice',
+    instructions: 'Who is this coding agent session waiting on now?',
+    criteria: {
+      person: 'It asks the user a question, offers options to pick, or waits on their approval, decision, test, sign-in, or action.',
+      own_work: 'It is waiting on its own background commands, builds, polls, or subagents to finish.',
+      peer: 'It is waiting on another agent or peer session to reply.',
+      done: 'It finished reporting what was done or found, with nothing asked of the user and nothing pending.',
+      unclear: 'It stopped mid-task, hit a limit, or left the next step ambiguous.',
+    },
+  },
+}
+
+// Kev-native (/v1/systemone + meta) training example for opt-in PULSE_DATASET_DIR collection.
+export function datasetEntry(
+  answer: string,
+  ctx: { session: string; state: string; subagents: number; background: number; signal: string; at: number; judgeP?: number },
+): string | undefined {
+  if (!answer.trim()) return undefined
+  return JSON.stringify({
+    state: {
+      message: mask(answer),
+      host: 'claude',
+      state: ctx.state,
+      subagents: ctx.subagents,
+      background: ctx.background,
+    },
+    questions: { ...WAITING_ON_QUESTION, ...QUESTION },
+    meta: {
+      at: ctx.at,
+      host: 'claude',
+      session: ctx.session,
+      signal: ctx.signal,
+      ...(ctx.judgeP === undefined ? {} : { judge_p: ctx.judgeP }),
+    },
+  })
+}
+
 // One request: the masked state, and its size as the client estimates (body bytes / 4).
 export function wouldAsk(answer: string, model = DEFAULT_JUDGE_MODEL): { state: { message: string }; tokens: number } | undefined {
   if (!answer.trim()) return undefined

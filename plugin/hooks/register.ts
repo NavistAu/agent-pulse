@@ -7,7 +7,7 @@ import {
   permissionDenied, personPrompted, syncSubagents, syncShells, hungWork, record, ring, waitOn, step, stop, subagentStart, subagentStop, task, turnEnd, turnStart,
   type Cache, type Lanes, type State,
 } from './lanes'
-import { DEFAULT_JUDGE_MODEL, judgeBody, judged, judgeHeaders, parseThreshold, parseTimeoutMs, wouldAsk } from './judge'
+import { datasetEntry, DEFAULT_JUDGE_MODEL, judgeBody, judged, judgeHeaders, parseThreshold, parseTimeoutMs, wouldAsk } from './judge'
 
 const LANES = { plugin: 'pulse', key: 'lanes' } as const
 const PUBLISHED = { plugin: 'pulse', key: 'published' } as const
@@ -155,13 +155,37 @@ async function logJudge($: EngineInterface, ask: { state: { message: string }; t
   await $.fs.write(path, old + JSON.stringify({ at: await $.clock.now(), cwd: await $.session.cwd(), tokens: ask.tokens, message: ask.state.message, ...answer }) + '\n')
 }
 
+// Opt-in Kev-native dataset collection when PULSE_DATASET_DIR is set.
+async function appendDataset($: EngineInterface, answer: string, signal: string, judgeP?: number) {
+  const dir = (await $.env.get('PULSE_DATASET_DIR'))?.trim()
+  if (!dir) return
+  const now = await $.clock.now()
+  const day = new Date(now).toISOString().slice(0, 10)
+  const line = datasetEntry(answer, {
+    session: await $.session.id(),
+    state: published?.state ?? 'awaiting',
+    subagents: Object.keys(L.subagents ?? {}).length,
+    background: L.background.length,
+    signal,
+    at: now,
+    judgeP,
+  })
+  if (!line) return
+  const path = `${dir}/${day}.jsonl`
+  const old = await $.fs.read(path).catch(() => '')
+  await $.fs.write(path, old + line + '\n')
+}
+
 // Asks the judge about one main turn end, off the turn's path: nothing waits on it. A late answer,
 // after a newer turn or the person's prompt, is dropped; a failure or timeout shows nothing.
 async function judge($: EngineInterface, ask: { state: { message: string }; tokens: number }, turn: string) {
   const env = await $.env.get('PULSE_JUDGE')
   if (env === '0') return logJudge($, ask, { off: true })
   const url = (await $.env.get('PULSE_JUDGE_URL'))?.trim()
-  if (!url || url === '0' || url.toLowerCase() === 'off') return
+  if (!url || url === '0' || url.toLowerCase() === 'off') {
+    await appendDataset($, ask.state.message, 'turn_end').catch(() => {})
+    return
+  }
   const model = (await $.env.get('PULSE_JUDGE_MODEL'))?.trim() || DEFAULT_JUDGE_MODEL
   const apiKey = await $.env.get('PULSE_JUDGE_API_KEY')
   const threshold = parseThreshold(await $.env.get('PULSE_JUDGE_THRESHOLD'))
@@ -174,6 +198,7 @@ async function judge($: EngineInterface, ask: { state: { message: string }; toke
   const p = res?.ok ? judged(res.text) : undefined
   const ms = (await $.clock.now()) - started
   await logJudge($, ask, p === undefined ? { failed: res ? `HTTP ${res.status}` : 'no answer', ms } : { p, ms }).catch(() => {})
+  await appendDataset($, ask.state.message, 'turn_end', p).catch(() => {})
   if (p === undefined || p < threshold) return
   await change($, () => { if (L.judging === turn) L.mayNeed = p })
 }

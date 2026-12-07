@@ -469,3 +469,13 @@ func TestAgyRenderingOmitsCacheBarAndShowsAlert(t *testing.T) {
 		t.Fatalf("agy inspect missing cache alert:\n%s", insp)
 	}
 }
+
+func TestStuckPaneDialogEscalatesToAsks(t *testing.T) {
+	seen := map[string]Seen{"s": {Seq: 1, At: t0}}
+	r := row("working", nil)
+	r.Dialog = "permission dialog"
+	st := Classify(r, seen, t0)
+	if st.Word != "asks" || !st.Needs || !strings.Contains(st.Detail, "permission dialog") {
+		t.Fatalf("expected asks for stuck dialog, got %+v", st)
+	}
+}

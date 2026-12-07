@@ -63,11 +63,12 @@ const (
 // Row is one Claude session and the pane it runs in (zero Pane when the pane is not on this server).
 // Ended is set while a session that disappeared keeps its row.
 type Row struct {
-	Rec   record.Record
-	Pane  tmux.Pane
-	Ended time.Time
-	Been  time.Time // when the person was last in this session's pane
-	Rang  bool      // it rang the bell since the person was last in its pane
+	Rec    record.Record
+	Pane   tmux.Pane
+	Ended  time.Time
+	Been   time.Time // when the person was last in this session's pane
+	Rang   bool      // it rang the bell since the person was last in its pane
+	Dialog string    // non-empty when an unanswered interactive dialog was spotted in the pane
 }
 
 // Seen is when a session's seq last changed, to spot a writer that stopped renewing.
@@ -205,6 +206,9 @@ func classify(r Row, seen map[string]Seen, now time.Time) Status {
 	if s, ok := seen[rec.Session]; ok && now.Sub(s.At) > staleAfter {
 		return Status{Word: "lost", Glyph: "×", Style: red, Needs: true,
 			Detail: "no heartbeat for " + dur(now.Sub(s.At)) + ": hung or gone"}
+	}
+	if r.Dialog != "" && rec.State != "blocked" && rec.State != "person" && rec.State != "failed" {
+		return Status{Word: "asks", Glyph: "!", Style: red.Bold(true), Needs: true, Detail: "asks: " + r.Dialog}
 	}
 	left, hasCache := cacheLeft(rec, now)
 	since := now.Sub(time.UnixMilli(rec.Since))

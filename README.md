@@ -4,7 +4,7 @@ Live state of every **Claude Code** and **Antigravity CLI (`agy`)** session in t
 
 ## States
 
-- **blocked** (`!`, critical bell + optional toast) — waiting on tool permission or confirmation
+- **blocked** (`!`, critical bell + optional toast) — waiting on tool permission, confirmation, or an unanswered interactive dialog detected in the tmux pane (permission prompt, TUI question menu, password/`[y/N]` prompt)
 - **you** (`◉`, critical bell + optional toast) — explicitly waiting on you (`mcp__pulse__wait` on Claude Code, `ask_question` on `agy`)
 - **fail** (`✗`, critical bell) — API/tool error
 - **check** (`?`, amber, no bell) — turn ended abnormally (`unsure`), or optional turn-end judge thinks the reply waits on you
@@ -58,6 +58,7 @@ All optional features are controlled via environment variables:
 | `PULSE_JUDGE_API_KEY` | *(unset)* | Optional Bearer token sent in `Authorization: Bearer <key>` (for hosted Jev or an auth-protected remote server). |
 | `PULSE_JUDGE_THRESHOLD` | `0.5` | Probability cutoff in `(0, 1]` for flagging amber `check ?` (e.g. `0.35` for `Kev-4B`, `0.5` for `Clef-Flash` / `Jev`). |
 | `PULSE_JUDGE_TIMEOUT` | `45` | Request timeout in seconds (increase for slower CPU-only remote hosts). |
+| `PULSE_DATASET_DIR` | *(unset / off)* | Directory for optional local JSONL dataset collection (`YYYY-MM-DD.jsonl`, masked, Kev `/v1/systemone` multi-state schema) for fine-tuning a small decision model such as `Kev-0.8B`. |
 | `PULSE_TOAST_DIR` | *(unset / off)* | Directory for optional desktop notification request files (`.req`). When unset, pulse uses tmux bells only. |
 | `PULSE_HANDOVER` | `1` | Claude Code only: set to `0` to disable automatic handover prompts before a >100k context cache expires. |
 | `PULSE_KEEPALIVE` | `1` | Claude Code only: set to `0` to disable automatic keepalive turns while background work runs. |

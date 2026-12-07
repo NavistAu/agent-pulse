@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"pulse/internal/record"
+	"pulse/internal/tmux"
 )
 
 const (
@@ -544,6 +545,45 @@ func retireSession(st *State) {
 	_ = os.Remove(StatePath(st.Record.Session))
 }
 
+// ApplyDialogCheck inspects captured tmux pane text and sets/clears a "dialog" blocker on st
+// when an interactive permission/question/auth prompt is detected in a working or background pane.
+func ApplyDialogCheck(st *State, captured string, nowMs int64) (bell string, toast *string) {
+	r := &st.Record
+	prevState := r.State
+	if r.Blocked == nil {
+		r.Blocked = map[string]record.Cause{}
+	}
+	if reason, ok := tmux.DetectDialog(captured); ok {
+		if _, exists := r.Blocked["dialog"]; !exists {
+			r.Blocked["dialog"] = record.Cause{Reason: reason, At: nowMs}
+		}
+		r.State = "blocked"
+	} else if _, had := r.Blocked["dialog"]; had {
+		delete(r.Blocked, "dialog")
+		if len(r.Blocked) == 0 && r.State == "blocked" {
+			if r.Main {
+				r.State = "working"
+			} else if len(r.Subagents) > 0 || len(r.Background) > 0 {
+				r.State = "background"
+			} else {
+				r.State = "awaiting"
+			}
+		}
+	} else {
+		return "", nil
+	}
+	if r.State != prevState {
+		r.Since = nowMs
+		r.Seq++
+	}
+	bell = deriveBell(prevState, r.State, st.Belled)
+	if bell != "" {
+		r.Rang = record.Rang{At: nowMs, Critical: bell == "critical"}
+	}
+	toast = deriveToast(st, r)
+	return bell, toast
+}
+
 // RunHeartbeat runs `pulse agy-heartbeat <session> <agyPid>`: renews the
 // session's comb record every 5s (merging agy_statusline.<id> telemetry) until
 // the owning agy process exits.
@@ -574,16 +614,33 @@ func RunHeartbeat(session string, agyPID int) {
 		}
 		snap := fetchStatusline(session)
 		bell, toast := MergeStatusline(&st, snap, nowMs)
+		if st.Record.Tmux != nil && (st.Record.State == "working" || st.Record.State == "background" || st.Record.Blocked["dialog"].At > 0) {
+			if captured, err := tmux.CapturePane(st.Record.Tmux.Socket, st.Record.Tmux.Pane, 15); err == nil {
+				dBell, dToast := ApplyDialogCheck(&st, captured, nowMs)
+				if dBell != "" {
+					bell = dBell
+				}
+				if dToast != nil {
+					toast = dToast
+				}
+			}
+		}
 		pending := st.JudgePending
 		if pending > 0 && st.Record.State == "awaiting" && st.Record.Since == pending && st.TranscriptPath != "" && judgeRunning.CompareAndSwap(false, true) {
 			answer := lastResponse
 			tPath := st.TranscriptPath
+			stCopy := st
 			go func() {
 				defer judgeRunning.Store(false)
 				if answer == "" {
 					answer = readTranscript(tPath).LastResponse
 				}
 				p, ok := askJudge(context.Background(), answer)
+				var jp *float64
+				if ok {
+					jp = &p
+				}
+				recordDatasetExample(&stCopy, answer, "turn_end", jp, time.Now())
 				cur := LoadState(path)
 				if cur.Record.Session == "" || cur.Record.State != "awaiting" || cur.Record.Since != pending {
 					return

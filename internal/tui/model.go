@@ -35,9 +35,10 @@ type sample struct {
 type model struct {
 	socket string
 	status string
-	recs   []record.Record
-	panes  map[string]tmux.Pane
-	seen   map[string]Seen
+	recs    []record.Record
+	panes   map[string]tmux.Pane
+	dialogs map[string]string // pane id -> detected dialog reason (permission/question/auth prompt)
+	seen    map[string]Seen
 	ghosts map[string]Row       // sessions that disappeared, kept for ghostFor
 	been   map[string]time.Time // when the person was last in each session's pane
 	costs  map[string][]sample  // one cost reading per burnStep, for the burn sparkline
@@ -69,7 +70,7 @@ const (
 )
 
 func newModel(socket string) *model {
-	return &model{socket: socket, status: "connecting", seen: map[string]Seen{}, ghosts: map[string]Row{},
+	return &model{socket: socket, status: "connecting", dialogs: map[string]string{}, seen: map[string]Seen{}, ghosts: map[string]Row{},
 		costs: map[string][]sample{}, been: map[string]time.Time{}, about: map[string]memory.About{}, now: time.Now(), w: 40, h: 40}
 }
 
@@ -86,6 +87,9 @@ func (m *model) rows() []Row {
 	for i, r := range rows {
 		rows[i].Been = m.been[r.Rec.Session]
 		rows[i].Rang = r.Rec.Rang.At > 0 && time.UnixMilli(r.Rec.Rang.At).After(rows[i].Been)
+		if r.Rec.Tmux != nil {
+			rows[i].Dialog = m.dialogs[r.Rec.Tmux.Pane]
+		}
 	}
 	return rows
 }
@@ -467,6 +471,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.panes = msg
 		m.follow()
 		m.remember(false)
+	case dialogsMsg:
+		m.dialogs = msg
 	case noteMsg:
 		m.say(string(msg))
 	case tea.MouseClickMsg:
@@ -649,11 +655,30 @@ func Run(popup bool, width int, restore bool) error {
 			time.Sleep(time.Second) // the daemon restarted or the stream failed: watch again
 		}
 	}()
-	// tmux names and focus change without comb hearing of it: read the panes again every second.
+	// tmux names and focus change without comb hearing of it: read the panes again every second,
+	// and scan panes for stuck interactive dialogs every 3 seconds.
 	go func() {
+		ticks := 0
 		for range time.Tick(time.Second) {
-			if panes, err := tmux.Panes(m.socket); err == nil {
-				p.Send(panesMsg(panes))
+			panes, err := tmux.Panes(m.socket)
+			if err != nil {
+				continue
+			}
+			p.Send(panesMsg(panes))
+			ticks++
+			if ticks%3 == 0 {
+				found := map[string]string{}
+				for id := range panes {
+					if id == m.pane {
+						continue
+					}
+					if capText, err := tmux.CapturePane(m.socket, id, 15); err == nil {
+						if reason, ok := tmux.DetectDialog(capText); ok {
+							found[id] = reason
+						}
+					}
+				}
+				p.Send(dialogsMsg(found))
 			}
 		}
 	}()
@@ -667,3 +692,4 @@ func Run(popup bool, width int, restore bool) error {
 }
 
 type panesMsg map[string]tmux.Pane
+type dialogsMsg map[string]string

@@ -229,7 +229,7 @@ func ApplyEvent(st *State, in HookInput, tmux *record.Tmux, branch string, nowMs
 			if r.Failed == "" {
 				r.Failed = in.TerminationReason
 			}
-		case in.FullyIdle != nil && !*in.FullyIdle:
+		case in.FullyIdle != nil && !*in.FullyIdle || len(r.Subagents) > 0 || len(r.Background) > 0:
 			r.State = "background"
 		case isAbnormalTermination(in.TerminationReason):
 			r.State = "unsure"
@@ -407,8 +407,10 @@ func MergeStatusline(st *State, snap *StatuslineSnapshot, nowMs int64) (bell str
 	r.Seq++
 
 	bell = deriveBell(prevState, r.State, st.Belled)
+	// Only ring critical bells (blocked/failed) from statusline polls: snap.AgentState == "idle"
+	// can flicker briefly between subagent handoffs, whereas Stop is the authoritative turn end.
 	if bell == "normal" {
-		st.Belled = true
+		bell = ""
 	}
 	if bell != "" {
 		r.Rang = record.Rang{At: nowMs, Critical: bell == "critical"}
@@ -806,12 +808,20 @@ func notify(tmux *record.Tmux, bell string, toast *string) {
 	if tmux == nil {
 		return
 	}
-	if bell == "critical" || (bell == "normal" && !isParked(tmux)) {
+	if bell == "critical" || (bell == "normal" && !isParked(tmux) && !isFocused(tmux)) {
 		ringBell(tmux)
 	}
 	if toast != nil {
 		writeToast(tmux.Pane, *toast)
 	}
+}
+
+func isFocused(t *record.Tmux) bool {
+	out, err := exec.Command("tmux", "-S", t.Socket, "display-message", "-p", "-t", t.Pane, "#{pane_active}|#{window_active}").Output()
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(string(out)) == "1|1"
 }
 
 func isParked(t *record.Tmux) bool {

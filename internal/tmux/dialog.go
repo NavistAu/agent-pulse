@@ -51,6 +51,8 @@ func DetectDialog(captured string) (string, bool) {
 		"do you want to proceed?",
 		"do you want to make this edit",
 		"do you want to run this command",
+		"requesting permission for:",
+		"run this command?",
 		"allow this tool",
 		"confirm tool execution",
 		"tool confirmation",

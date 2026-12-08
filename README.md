@@ -1,25 +1,43 @@
 # pulse
 
-Live state of every **Claude Code** and **Antigravity CLI (`agy`)** session in tmux. Each session publishes a record to [beachcomber](https://beachcomber.sh) (`comb`) at `pulse.sessions.<session-id>` (renewed every 5 s with a 15 s TTL, so dead sessions expire automatically). The `pulse` binary renders tmux window tab badges, a persistent sidebar, and a popup tree from those records.
+**Live mission control for every Claude Code and Antigravity CLI (`agy`) session in tmux.**
+
+Stop tab-hunting across split panes to find out which agent is stuck on a permission prompt, waiting on a question, burning context, or quietly finished. Each session publishes a lightweight heartbeat to [beachcomber](https://beachcomber.sh) (`comb`) at `pulse.sessions.<session-id>` (renewed every 5 s, 15 s TTL), and `pulse` renders live tmux window tab badges, a persistent sidebar, and a jump-to-pane popup tree.
+
+![pulse sidebar showing Claude Code and Antigravity CLI sessions across tmux windows](docs/assets/pulse-hero.png)
+
+## Live Demo
+
+Navigating live sessions (`asks`, `you`, `tools`, `subs`, `done`) with real-time spinner ticks, detail inspection, and state transitions:
+
+![pulse live TUI demo](docs/assets/pulse-demo.gif)
+
+## Why pulse?
+
+- **Instant visual triage** — one glance separates agents that **need you** (`asks` / `you` / `fail` with red highlight + bell) from agents **working** (`think` / `tools` / `subs`) or **done** (`◆`).
+- **Claude Code & Antigravity CLI (`agy`) unified** — track both harnesses side-by-side in the same tree, with host-aware cache tracking (prompt-cache TTL bars & handover for Claude Code; unseen→seen tracking & `thrash`/`reheat` anomaly detection for `agy`).
+- **Live tmux chrome** — window tabs automatically colour and badge by highest-priority pane state (`#{E:@pulse_tab}`), while `prefix C-p` opens a quick-jump popup and `C-M-s` toggles a persistent sidebar.
+- **Crash & reboot recovery** — `pulse restore` remembers your live agents' tmux layout, folders, and branches for 7 days so you can resume lost sessions in one keystroke.
 
 ## States
 
-- **blocked** (`!`, critical bell + optional toast) — waiting on tool permission, confirmation, or an unanswered interactive dialog detected in the tmux pane (permission prompt, TUI question menu, password/`[y/N]` prompt)
-- **you** (`◉`, critical bell + optional toast) — explicitly waiting on you (`mcp__pulse__wait` on Claude Code, `ask_question` on `agy`)
-- **fail** (`✗`, critical bell) — API/tool error
-- **check** (`?`, amber, no bell) — turn ended abnormally (`unsure`), or optional turn-end judge thinks the reply waits on you
-- **working** (`think` / `tools` / `stuck` / `cmpct`) — active turn or foreground tool call
-- **background** (`subs` / `waits` / `quiet` / `hung?`) — main loop idle while subagents or background tasks run
-- **sleeping** (`loop` / `waits`) — only scheduled wakeups/crons pending
-- **done** (`◆`, normal bell) / **idle** (`◇`) — turn finished; for Claude Code, `done → idle` follows prompt-cache expiry, while for `agy` (implicit prefix caching with no fixed TTL) it follows **unseen → seen** when you visit the pane
+| State | Glyph | Alert | Meaning |
+| --- | --- | --- | --- |
+| **blocked** (`asks`) | `!` | Critical bell + toast | Waiting on tool permission, confirmation, or an unanswered interactive dialog detected in the pane (permission prompt, TUI menu, `[y/N]`) |
+| **you** | `◉` | Critical bell + toast | Explicitly waiting on you (`mcp__pulse__wait` on Claude Code, `ask_question` on `agy`) |
+| **fail** | `✗` | Critical bell | API or tool error |
+| **check** | `?` | Amber, no bell | Turn ended abnormally (`unsure`), or optional turn-end judge thinks the reply waits on you |
+| **working** | `⠋` | — | Active turn or foreground tool call (`think` / `tools` / `stuck` / `cmpct`) |
+| **background** | `⠋` | — | Main loop idle while subagents or background tasks run (`subs` / `waits` / `quiet` / `hung?`) |
+| **sleeping** | `·` | — | Only scheduled wakeups/crons pending (`loop` / `waits`) |
+| **done** / **idle** | `◆` / `◇` | Normal bell on `done` | Turn finished; Claude Code follows prompt-cache expiry (`done → idle`), while `agy` follows **unseen → seen** when you visit the pane |
 
 ## Prerequisites
 
 - **tmux**
 - **beachcomber (`comb`)** running as your session pub/sub store (`comb get --global pulse.sessions`)
 - **Go 1.24+** (when building from source)
-- Optional: **`claude-comb`** for exact Claude Code prompt-cache readings (`claude.cache`) instead of TTL estimation
-- Optional: **`agent-scanline`** for live `agy` telemetry (`agy_statusline.<conversation-id>`)
+- Optional: **[agent-scanline](https://github.com/NavistAu/agent-scanline)** for exact Claude Code prompt-cache readings (`claude_statusline.<session-id>`) and live `agy` telemetry (`agy_statusline.<conversation-id>`)
 
 ## Installation
 
@@ -39,13 +57,12 @@ source-file -q ~/.local/state/pulse/pulse.tmux
 
 and include `#{E:@pulse_tab}` in `window-status-format` and `window-status-current-format`. `pulse.tmux` sets keybindings (`prefix C-p` popup, `C-M-s` sidebar, `prefix s` sidebar across all windows, `M-i` park/unpark) and window colour hooks.
 
-### Claude Code plugin
+### Claude Code & Antigravity CLI (`agy`) plugin
 
-Install the plugin in `plugin/` (see `plugin/.claude-plugin/plugin.json`). It registers the lifecycle hooks, heartbeat, `mcp__pulse__ring`, and `mcp__pulse__wait`.
+`plugin/` ships multi-harness manifests for both **Claude Code** (`plugin/.claude-plugin/plugin.json`) and **Antigravity CLI** (`plugin/.antigravity-plugin/plugin.json`):
 
-### Antigravity CLI (`agy`) plugin
-
-Install or link `agy-plugin/` into your Antigravity CLI plugins directory. It registers `SessionStart`, `PreInvocation`, `PreToolUse` (scoped to `ask_question`), `PostToolUse`, and `Stop` hooks calling `pulse agy-hook`, which maintains a per-session heartbeat merging `agy_statusline.<conversation-id>` from `comb` and watches the transcript for progress and cache anomalies (`thrash` / `reheat`).
+- **Claude Code:** registers lifecycle hooks, heartbeat, `mcp__pulse__ring`, and `mcp__pulse__wait`.
+- **Antigravity CLI (`agy`):** registers `SessionStart`, `PreInvocation`, `PreToolUse` (scoped to `ask_question`), `PostToolUse`, and `Stop` hooks calling `pulse agy-hook`, maintaining a per-session heartbeat that merges `agy_statusline.<conversation-id>` from `comb` and watches transcripts for progress and cache anomalies (`thrash` / `reheat`).
 
 ## Configuration
 
@@ -95,6 +112,12 @@ export PULSE_JUDGE_API_KEY="ts_..."
   ```sudoers
   <your-user> ALL=(root) NOPASSWD: /usr/bin/pmset -b disablesleep 0, /usr/bin/pmset -b disablesleep 1
   ```
+
+## Related projects
+
+- **[beachcomber (`comb`)](https://beachcomber.sh)** — local pub/sub state store powering `pulse.sessions` heartbeats and cross-tool telemetry.
+- **[agent-scanline](https://github.com/NavistAu/agent-scanline)** — HTML/CSS ANSI statusline for Claude Code and Antigravity CLI that feeds live context, quota, and cache metrics into `comb`.
+- **[agent-tmux-bridge](https://github.com/NavistAu/agent-tmux-bridge)** — safe, scoped tmux collaboration (`tb`) between you and your agents.
 
 ## License
 

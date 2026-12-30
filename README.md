@@ -2,7 +2,7 @@
 
 **Live mission control for every Claude Code and Antigravity CLI (`agy`) session in tmux.**
 
-Stop tab-hunting across split panes to find out which agent is stuck on a permission prompt, waiting on a question, burning context, or quietly finished. Each session publishes a lightweight heartbeat to [beachcomber](https://beachcomber.sh) (`comb`) at `pulse.sessions.<session-id>` (renewed every 5 s, 15 s TTL), and `pulse` renders live tmux window tab badges, a persistent sidebar, and a jump-to-pane popup tree.
+Stop tab-hunting across split panes to find out which agent is stuck on a permission prompt, waiting on a question, burning context, or quietly finished. Each session publishes a lightweight heartbeat to [beachcomber](https://beachcomber.sh) (`comb`) at `pulse.sessions.<session-id>` (renewed every 5 s, 15 s TTL), and `pulse` renders live tmux window tab badges, a persistent sidebar, and a jump-to-pane popup tree. *(Named **pulse** because every running agent emits a live 5-second heartbeat — you see at a glance which sessions are humming along and which ones need your attention.)*
 
 ![pulse sidebar showing Claude Code and Antigravity CLI sessions across tmux windows](docs/assets/pulse-hero.png)
 
@@ -57,12 +57,20 @@ source-file -q ~/.local/state/pulse/pulse.tmux
 
 and include `#{E:@pulse_tab}` in `window-status-format` and `window-status-current-format`. `pulse.tmux` sets keybindings (`prefix C-p` popup, `C-M-s` sidebar, `prefix s` sidebar across all windows, `M-i` park/unpark) and window colour hooks.
 
-### Claude Code & Antigravity CLI (`agy`) plugin
+### Agent Plugin Installation
 
-`plugin/` ships multi-harness manifests for both **Claude Code** (`plugin/.claude-plugin/plugin.json`) and **Antigravity CLI** (`plugin/.antigravity-plugin/plugin.json`):
+`plugin/` ships multi-harness manifests for Claude Code (`plugin/.claude-plugin/plugin.json`), Antigravity CLI (`plugin/.antigravity-plugin/plugin.json`), Gemini CLI (`plugin/gemini-extension.json`), Codex (`plugin/.codex-plugin/plugin.json`), and Cursor (`plugin/.cursor-plugin/plugin.json`):
 
-- **Claude Code:** registers lifecycle hooks, heartbeat, `mcp__pulse__ring`, and `mcp__pulse__wait`.
-- **Antigravity CLI (`agy`):** registers `SessionStart`, `PreInvocation`, `PreToolUse` (scoped to `ask_question`), `PostToolUse`, and `Stop` hooks calling `pulse agy-hook`, maintaining a per-session heartbeat that merges `agy_statusline.<conversation-id>` from `comb` and watches transcripts for progress and cache anomalies (`thrash` / `reheat`).
+| Harness | Install command |
+| --- | --- |
+| **Claude Code** | `claude plugin add /path/to/agent-pulse/plugin` (registers lifecycle hooks, heartbeat, `mcp__pulse__ring`, and `mcp__pulse__wait`) |
+| **Antigravity CLI (`agy`)** | `ln -s /path/to/agent-pulse/plugin ~/.gemini/config/plugins/pulse` (registers `SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, and `Stop` hooks calling `pulse agy-hook`) |
+| **Gemini CLI** | `gemini extensions install /path/to/agent-pulse/plugin` |
+| **Codex** | Add `/path/to/agent-pulse/plugin` as a plugin directory (uses `.codex-plugin/plugin.json`) |
+| **Cursor** | Add `/path/to/agent-pulse/plugin` as a plugin directory (uses `.cursor-plugin/plugin.json`) |
+| **Pi** | Point Pi at `/path/to/agent-pulse/plugin` |
+
+On Claude Code and Antigravity CLI (`agy`), the hooks maintain a per-session heartbeat that merges `claude_statusline.<session-id>` / `agy_statusline.<conversation-id>` from `comb` and watches transcripts for progress and cache anomalies (`thrash` / `reheat`).
 
 ## Configuration
 
@@ -122,3 +130,7 @@ export PULSE_JUDGE_API_KEY="ts_..."
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+---
+
+*Built by **[Navist](https://navist.com.au)**.*
